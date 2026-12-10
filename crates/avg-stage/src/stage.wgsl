@@ -63,6 +63,20 @@ fn vs_main(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // mode > 1.5：程序化柔和粒子（2.0 = 柔和圆形散景光斑/萤火虫/飘雪，3.0 = 柔和斜向雨丝/花瓣）
+    if in.mode > 2.5 {
+        let centered = in.uv - vec2<f32>(0.5, 0.5);
+        let streak = max(abs(centered.x) * 2.2, abs(centered.y) * 1.1);
+        let alpha = smoothstep(0.5, 0.05, streak);
+        return vec4<f32>(in.color.rgb, in.color.a * alpha);
+    }
+    if in.mode > 1.5 {
+        let dist = length(in.uv - vec2<f32>(0.5, 0.5)) * 2.0;
+        let soft = smoothstep(1.0, 0.12, dist);
+        let core = smoothstep(0.45, 0.0, dist) * 0.35;
+        let alpha = clamp(soft + core, 0.0, 1.0);
+        return vec4<f32>(in.color.rgb + vec3<f32>(core * 0.4), in.color.a * alpha);
+    }
     if in.mode > 0.5 {
         let texel = textureSample(glyph_atlas_tex, glyph_atlas_sampler, in.uv);
         return vec4<f32>(in.color.rgb * texel.rgb, in.color.a * texel.a);

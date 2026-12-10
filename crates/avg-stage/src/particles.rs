@@ -30,11 +30,19 @@ pub(crate) fn emit_particles_into_scratch(
         let phase = fract_f32(seed * 13.37);
         let (x, y, w, h, color) =
             compute_particle_quad(preset, seed, phase, time_sec, viewport_w, viewport_h);
+        let mode = match preset {
+            ParticlePreset::Rain => 3.0,
+            ParticlePreset::Snow
+            | ParticlePreset::Sakura
+            | ParticlePreset::Fireflies
+            | ParticlePreset::DustMotes
+            | ParticlePreset::Embers => 2.0,
+        };
         out.push(QuadInstance {
             rect_px: [x, y, w, h],
-            uv_rect: [0.0, 0.0, 0.0, 0.0],
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
             color,
-            mode: 0.0,
+            mode,
         });
     }
 }
@@ -76,12 +84,14 @@ fn compute_particle_quad(
             let x = fract_f32(seed * 0.47) * vw + (t * 0.8 + seed * 3.0).cos() * 32.0;
             let y = fract_f32(phase) * vh + (t * 0.9 + seed * 2.0).sin() * 28.0;
             let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (t * 3.2 + seed * 5.0).sin());
-            (x, y, 7.0, 7.0, [0.85, 1.0, 0.38, pulse])
+            let size = 12.0 + fract_f32(seed * 2.7) * 8.0;
+            (x, y, size, size, [0.85, 1.0, 0.42, pulse * 0.9])
         }
         ParticlePreset::DustMotes => {
             let x = fract_f32(seed * 0.67 + t * 0.015) * vw;
             let y = fract_f32(phase - t * 0.02 + 10.0) * vh;
-            (x, y, 3.5, 3.5, [1.0, 0.95, 0.82, 0.40])
+            let size = 7.0 + fract_f32(seed * 4.1) * 7.0;
+            (x, y, size, size, [1.0, 0.92, 0.72, 0.42])
         }
         ParticlePreset::Embers => {
             let rise = 1.0 - fract_f32(phase + t * 0.18);
