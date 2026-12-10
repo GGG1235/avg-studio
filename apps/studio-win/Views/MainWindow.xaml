@@ -467,7 +467,27 @@
                               IsEnabled="{Binding HasSelectedBlock}"
                               Margin="0,0,0,10" />
 
-                    <TextBlock Text="{Binding InspectorTextFieldLabel}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4" />
+                    <DockPanel Margin="0,0,0,4">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding [inspector.field.script_locale]}"
+                                   Foreground="{StaticResource TextMutedBrush}"
+                                   FontSize="10.5"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,6,0" />
+                        <ComboBox ItemsSource="{Binding ScriptLocaleOptions}"
+                                  Text="{Binding ScriptEditLocale, UpdateSourceTrigger=LostFocus}"
+                                  SelectedItem="{Binding ScriptEditLocale, Mode=TwoWay}"
+                                  Style="{StaticResource StudioComboBoxStyle}"
+                                  IsEditable="True"
+                                  Width="92"
+                                  FontSize="10.5"
+                                  Padding="6,2" />
+                      </StackPanel>
+                      <TextBlock Text="{Binding InspectorTextFieldLabel}"
+                                 Foreground="{StaticResource TextSecondaryBrush}"
+                                 FontSize="11.5"
+                                 VerticalAlignment="Center" />
+                    </DockPanel>
                     <TextBox Text="{Binding EditPrimaryText, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource StudioTextBoxStyle}"
                              IsEnabled="{Binding HasSelectedBlock}"

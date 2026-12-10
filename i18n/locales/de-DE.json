@@ -70,6 +70,7 @@
   "inspector.action.apply": "Änderungen anwenden",
   "inspector.field.speaker": "Sprecher / Zielparameter",
   "inspector.field.text": "Text / Ressourcenpfad / Ausdruck",
+  "inspector.field.script_locale": "Skript-Sprache",
   "inspector.field.scene_id": "Ziel-Szenen-ID",
   "inspector.field.background_uri": "Hintergrund-Pfad",
   "inspector.field.character_id": "Charakter-ID",

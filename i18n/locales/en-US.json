@@ -70,6 +70,7 @@
   "inspector.action.apply": "Apply Property Changes",
   "inspector.field.speaker": "Speaker / Target Parameter",
   "inspector.field.text": "Text / Asset URI / Expression",
+  "inspector.field.script_locale": "Script Locale",
   "inspector.field.scene_id": "Target Scene ID",
   "inspector.field.background_uri": "Background Asset URI",
   "inspector.field.character_id": "Character ID",

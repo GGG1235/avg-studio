@@ -70,6 +70,7 @@
   "inspector.action.apply": "変更を適用",
   "inspector.field.speaker": "話者 / 対象パラメータ",
   "inspector.field.text": "本文 / リソースパス / 式",
+  "inspector.field.script_locale": "訳文言語",
   "inspector.field.scene_id": "対象シーン ID",
   "inspector.field.background_uri": "背景リソースパス",
   "inspector.field.character_id": "キャラクター ID",

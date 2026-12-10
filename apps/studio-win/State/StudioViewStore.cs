@@ -132,6 +132,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private string _blockSearchQuery = string.Empty;
     private readonly List<BlockListItem> _allFragmentBlocks = [];
     private readonly Dictionary<string, Dictionary<string, string>> _scriptTranslations = [];
+    private string _scriptEditLocale = "default";
     private string _activeAssetCategory = "all";
     private readonly List<AssetTileItem> _allProjectAssets = [];
     private double _previewZoom = 1.0;
@@ -324,6 +325,35 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
 
     public ObservableCollection<string> SpeakerSuggestions { get; } = [];
 
+    public ObservableCollection<string> ScriptLocaleOptions { get; } = ["default", "en-US", "ja-JP", "de-DE"];
+
+    /// <summary>
+    /// 独立于编辑器界面语言的剧本译文编辑语种（`"default"` 编辑默认原文；`"en-US"`/`"ja-JP"`/`"de-DE"` 或任意自定义代码如 `"ko-KR"` 编辑该语种译文）。
+    /// </summary>
+    public string ScriptEditLocale
+    {
+        get => _scriptEditLocale;
+        set
+        {
+            string normalized = string.IsNullOrWhiteSpace(value) ? "default" : value.Trim();
+            if (_scriptEditLocale == normalized)
+            {
+                return;
+            }
+            _scriptEditLocale = normalized;
+            if (!ScriptLocaleOptions.Contains(normalized))
+            {
+                ScriptLocaleOptions.Add(normalized);
+            }
+            Notify(nameof(ScriptEditLocale));
+            Notify(nameof(InspectorTextFieldLabel));
+            ReloadFromCoreSnapshot();
+        }
+    }
+
+    private string EffectiveScriptLocale =>
+        _scriptEditLocale == "default" ? ActiveLocale : _scriptEditLocale;
+
     public ObservableCollection<EditableBranchOption> EditableBranchOptions { get; } = [];
 
     public System.Windows.Visibility BranchEditorVisibility =>
@@ -435,9 +465,11 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     }
 
     public string InspectorTextFieldLabel =>
-        ActiveLocale == "zh-CN"
-            ? this["inspector.field.text"]
-            : $"{this["inspector.field.text"]} [{ActiveLocale}]";
+        _scriptEditLocale == "default"
+            ? (ActiveLocale == "zh-CN"
+                ? this["inspector.field.text"]
+                : $"{this["inspector.field.text"]} [{ActiveLocale}]")
+            : $"{this["inspector.field.text"]} [{_scriptEditLocale}]";
 
     public void SwitchLocale(string localeCode)
     {
@@ -701,13 +733,32 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         }
 
         string id = _selectedBlock.BlockId;
+        string targetLoc = _scriptEditLocale == "default" ? ActiveLocale : _scriptEditLocale;
+        bool editingTranslation = _scriptEditLocale != "default" || ActiveLocale != "zh-CN";
         bool isTextBlock = _selectedBlock.BlockKind is ("dialogue" or "narration" or "floatingText");
-        // 非默认语言下编辑台词/旁白/浮字时，写入当前语言译文表（不覆盖默认原文；清空则回退默认原文）
-        if (isTextBlock && ActiveLocale != "zh-CN")
+
+        // 编辑指定译文语言时，仅写入对应语种的 script_translations（不覆盖默认原文；清空即恢复回退原文）
+        if (editingTranslation && isTextBlock)
         {
             DispatchAndRefresh(
-                new { cmd = "set_block_translation", key = id, locale = ActiveLocale, text = _editPrimaryText },
+                new { cmd = "set_block_translation", key = id, locale = targetLoc, text = _editPrimaryText },
                 reloadList: true);
+            return;
+        }
+        if (editingTranslation && _selectedBlock.BlockKind == "branch")
+        {
+            for (int i = 0; i < EditableBranchOptions.Count; i++)
+            {
+                DispatchAndRefresh(
+                    new
+                    {
+                        cmd = "set_block_translation",
+                        key = $"{id}#opt{i}",
+                        locale = targetLoc,
+                        text = EditableBranchOptions[i].Label
+                    },
+                    reloadList: i == EditableBranchOptions.Count - 1);
+            }
             return;
         }
 
@@ -1033,13 +1084,23 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                     if (blk.GetProperty("id").GetString() == blockId
                         && blk.TryGetProperty("options", out JsonElement opts))
                     {
+                        int optIdx = 0;
                         foreach (JsonElement opt in opts.EnumerateArray())
                         {
                             string lbl = opt.GetProperty("label").GetString() ?? "Option";
+                            string effLoc = EffectiveScriptLocale;
+                            if (effLoc != "zh-CN"
+                                && _scriptTranslations.TryGetValue(effLoc, out Dictionary<string, string>? locTable)
+                                && locTable.TryGetValue($"{blockId}#opt{optIdx}", out string? translated)
+                                && !string.IsNullOrEmpty(translated))
+                            {
+                                lbl = translated;
+                            }
                             string tgt = opt.GetProperty("target_fragment_id").GetString() ?? _activeFragmentId;
                             string? visFlag = TryString(opt, "visible_if_flag");
                             string? reqFlag = TryString(opt, "required_flag");
                             EditableBranchOptions.Add(new EditableBranchOption(lbl, tgt, visFlag, reqFlag));
+                            optIdx++;
                         }
                         return;
                     }
@@ -1363,6 +1424,10 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                     }
                 }
                 _scriptTranslations[locProp.Name] = locMap;
+                if (!ScriptLocaleOptions.Contains(locProp.Name))
+                {
+                    ScriptLocaleOptions.Add(locProp.Name);
+                }
             }
         }
 
@@ -1749,9 +1814,11 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         };
 
         string? rawText = TryString(blk, "text");
+        string effLoc = EffectiveScriptLocale;
         if (rawText is not null
             && kind is ("dialogue" or "narration" or "floatingText")
-            && _scriptTranslations.TryGetValue(ActiveLocale, out Dictionary<string, string>? locTable)
+            && effLoc != "zh-CN"
+            && _scriptTranslations.TryGetValue(effLoc, out Dictionary<string, string>? locTable)
             && locTable.TryGetValue(id, out string? translated)
             && !string.IsNullOrEmpty(translated))
         {

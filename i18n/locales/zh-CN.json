@@ -70,6 +70,7 @@
   "inspector.action.apply": "应用属性修改",
   "inspector.field.speaker": "说话人 / 目标参数",
   "inspector.field.text": "正文 / 资源路径 / 表达式",
+  "inspector.field.script_locale": "译文语种",
   "inspector.field.scene_id": "目标场景标识",
   "inspector.field.background_uri": "背景资源路径",
   "inspector.field.character_id": "角色标识",
