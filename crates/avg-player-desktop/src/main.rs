@@ -667,11 +667,7 @@ impl DesktopPlayerApp {
                 self.settings.text_speed_cps = (self.settings.text_speed_cps + 10).min(100);
             }
             10 => {
-                let next = if self.settings.locale == "zh-CN" {
-                    "en-US"
-                } else {
-                    "zh-CN"
-                };
+                let next = avg_i18n::next_builtin_locale(&self.settings.locale);
                 self.settings.locale = next.to_owned();
                 let _ = self.i18n.set_locale(next);
             }

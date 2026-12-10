@@ -122,6 +122,8 @@
             <MenuItem Header="{Binding [menu.language]}">
               <MenuItem Header="{Binding [menu.language.zh_cn]}" Click="OnSwitchZhCnClick" />
               <MenuItem Header="{Binding [menu.language.en_us]}" Click="OnSwitchEnUsClick" />
+              <MenuItem Header="{Binding [menu.language.ja_jp]}" Click="OnSwitchJaJpClick" />
+              <MenuItem Header="{Binding [menu.language.de_de]}" Click="OnSwitchDeDeClick" />
             </MenuItem>
           </Menu>
         </StackPanel>

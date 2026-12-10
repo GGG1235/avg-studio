@@ -14,8 +14,33 @@ pub const DEFAULT_LOCALE: &str = "zh-CN";
 /// 英文回退基线语言代码。
 pub const FALLBACK_EN_LOCALE: &str = "en-US";
 
+/// 日语内置语言代码。
+pub const JA_JP_LOCALE: &str = "ja-JP";
+
+/// 德语内置语言代码。
+pub const DE_DE_LOCALE: &str = "de-DE";
+
+/// 全部内置语言代码（按默认轮换顺序排列）。
+pub const BUILTIN_LOCALES: [&str; 4] = [
+    DEFAULT_LOCALE,
+    FALLBACK_EN_LOCALE,
+    JA_JP_LOCALE,
+    DE_DE_LOCALE,
+];
+
+/// 按 `zh-CN -> en-US -> ja-JP -> de-DE` 顺序返回下一个内置语言代码。
+pub fn next_builtin_locale(current: &str) -> &'static str {
+    let idx = BUILTIN_LOCALES
+        .iter()
+        .position(|&code| code == current)
+        .unwrap_or(0);
+    BUILTIN_LOCALES[(idx + 1) % BUILTIN_LOCALES.len()]
+}
+
 const EMBEDDED_ZH_CN: &str = include_str!("../../../i18n/locales/zh-CN.json");
 const EMBEDDED_EN_US: &str = include_str!("../../../i18n/locales/en-US.json");
+const EMBEDDED_JA_JP: &str = include_str!("../../../i18n/locales/ja-JP.json");
+const EMBEDDED_DE_DE: &str = include_str!("../../../i18n/locales/de-DE.json");
 
 /// 语言包加载或切换时的边界错误类型。
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -50,10 +75,16 @@ impl I18nCatalog {
             serde_json::from_str(EMBEDDED_ZH_CN).expect("embedded zh-CN.json must be valid JSON");
         let en_map: HashMap<String, String> =
             serde_json::from_str(EMBEDDED_EN_US).expect("embedded en-US.json must be valid JSON");
+        let ja_map: HashMap<String, String> =
+            serde_json::from_str(EMBEDDED_JA_JP).expect("embedded ja-JP.json must be valid JSON");
+        let de_map: HashMap<String, String> =
+            serde_json::from_str(EMBEDDED_DE_DE).expect("embedded de-DE.json must be valid JSON");
 
         let mut bundles = HashMap::with_capacity(4);
         bundles.insert(DEFAULT_LOCALE.to_owned(), zh_map);
         bundles.insert(FALLBACK_EN_LOCALE.to_owned(), en_map);
+        bundles.insert(JA_JP_LOCALE.to_owned(), ja_map);
+        bundles.insert(DE_DE_LOCALE.to_owned(), de_map);
 
         Self {
             active_locale: DEFAULT_LOCALE.to_owned(),
@@ -172,6 +203,17 @@ mod tests {
 
         catalog.set_locale("en-US").expect("切换到内置英文必须成功");
         assert_eq!(catalog.t("menu.file"), "File");
+
+        catalog.set_locale("ja-JP").expect("切换到内置日语必须成功");
+        assert_eq!(catalog.t("menu.file"), "ファイル");
+
+        catalog.set_locale("de-DE").expect("切换到内置德语必须成功");
+        assert_eq!(catalog.t("menu.file"), "Datei");
+
+        assert_eq!(next_builtin_locale("zh-CN"), "en-US");
+        assert_eq!(next_builtin_locale("en-US"), "ja-JP");
+        assert_eq!(next_builtin_locale("ja-JP"), "de-DE");
+        assert_eq!(next_builtin_locale("de-DE"), "zh-CN");
     }
 
     #[test]
@@ -185,13 +227,14 @@ mod tests {
     fn builtin_locales_maintain_exact_key_parity() {
         let catalog = I18nCatalog::new();
         let zh = catalog.bundles.get("zh-CN").expect("zh-CN 必须存在");
-        let en = catalog.bundles.get("en-US").expect("en-US 必须存在");
-
-        for key in zh.keys() {
-            assert!(en.contains_key(key), "en-US 缺少词条键: {key}");
-        }
-        for key in en.keys() {
-            assert!(zh.contains_key(key), "zh-CN 缺少词条键: {key}");
+        for code in [FALLBACK_EN_LOCALE, JA_JP_LOCALE, DE_DE_LOCALE] {
+            let bundle = catalog.bundles.get(code).expect("内置语言包必须存在");
+            for key in zh.keys() {
+                assert!(bundle.contains_key(key), "{code} 缺少词条键: {key}");
+            }
+            for key in bundle.keys() {
+                assert!(zh.contains_key(key), "zh-CN 缺少 {code} 的词条键: {key}");
+            }
         }
     }
 }

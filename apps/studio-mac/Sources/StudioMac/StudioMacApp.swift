@@ -557,6 +557,8 @@ struct StudioMacApp: App {
             CommandMenu(store.t("menu.language")) {
                 Button(store.t("menu.language.zh_cn")) { store.switchLocale("zh-CN") }
                 Button(store.t("menu.language.en_us")) { store.switchLocale("en-US") }
+                Button(store.t("menu.language.ja_jp")) { store.switchLocale("ja-JP") }
+                Button(store.t("menu.language.de_de")) { store.switchLocale("de-DE") }
             }
         }
     }

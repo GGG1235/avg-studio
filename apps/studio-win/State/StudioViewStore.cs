@@ -250,7 +250,13 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     }
 
     public void ToggleLocale() =>
-        SwitchLocale(ActiveLocale == "zh-CN" ? "en-US" : "zh-CN");
+        SwitchLocale(ActiveLocale switch
+        {
+            "zh-CN" => "en-US",
+            "en-US" => "ja-JP",
+            "ja-JP" => "de-DE",
+            _ => "zh-CN",
+        });
 
     public void SwitchTheme(string themeSlug) =>
         DispatchAndRefresh(new { cmd = "set_project_theme", theme = themeSlug }, reloadList: true);

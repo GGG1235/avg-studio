@@ -1,19 +1,29 @@
 {
   "visited_blocks": [
+    "blk_bgm_starlight",
     "blk_bgm_sunset",
     "blk_branch_prep",
+    "blk_cam_reset",
     "blk_cam_warm",
+    "blk_curtain_cinema",
     "blk_dlg_01",
     "blk_dlg_02",
+    "blk_end_narration",
     "blk_focus_rule",
+    "blk_if_sketchbook",
     "blk_note",
     "blk_particle_dust",
+    "blk_particle_fireflies",
     "blk_scene_atelier",
+    "blk_scene_obs",
     "blk_se_chime",
     "blk_sora_enter",
+    "blk_sora_obs",
+    "blk_style_cinema",
     "blk_title_banner"
   ],
   "visited_fragments": [
-    "frag_main"
+    "frag_main",
+    "frag_observatory"
   ]
 }

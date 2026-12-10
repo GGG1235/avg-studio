@@ -233,6 +233,10 @@ public sealed partial class MainWindow : Window
 
     private void OnSwitchEnUsClick(object sender, RoutedEventArgs e) => _store.SwitchLocale("en-US");
 
+    private void OnSwitchJaJpClick(object sender, RoutedEventArgs e) => _store.SwitchLocale("ja-JP");
+
+    private void OnSwitchDeDeClick(object sender, RoutedEventArgs e) => _store.SwitchLocale("de-DE");
+
     private void OnToggleLocaleClick(object sender, RoutedEventArgs e) => _store.ToggleLocale();
 
     private void OnMoveBlockUpClick(object sender, RoutedEventArgs e)
