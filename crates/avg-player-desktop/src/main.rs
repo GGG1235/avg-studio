@@ -2,14 +2,16 @@
 //! 极轻量跨平台独立桌面游戏播放器壳（`< 10 MB`，彻底取代 180 MB+ 的 Electron 游戏壳）。
 //!
 //! 设计要点：
-//! 1. 启动时直接流式挂载同目录或参数指定的加密 `game.avgpak`，绝不在玩家磁盘临时目录解压明文资产。
+//! 1. 支持 `--pak <game.avgpak>` 流式挂载加密包（绝不在玩家磁盘解压明文资产）与 `--project <dir>` 开发期直连目录预览。
 //! 2. 通过安全窗口句柄将原生窗口绑定至 `avg-stage::StageGpuRenderer`（Windows DirectX 12 / macOS Metal），全程零 `unsafe`。
-//! 3. 内置完整交互闭环：左键/空格/回车推进、数字键 `1..=9` 选择分支、滚轮上滑/退格键 `Rollback` 回退、`F5/F9` 快速存读档。
+//! 3. 内置受控 256 MB 显存纹理池按需流式解码贴图、跨平台 `DesktopAudioPlayer` 实时混音播放 BGM，以及左键/空格/滚轮回退/F5-F9 存读档交互闭环。
 
+use avg_audio::DesktopAudioPlayer;
 use avg_schema::{Project, SaveSlot, parse_project_json};
 use avg_stage::StageGpuRenderer;
 use avg_vfs::{AvgpakArchive, standalone_release_master_key};
 use avg_vm::StoryVm;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,32 +25,107 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 const QUICK_SAVE_SLOT_INDEX: u32 = 1;
 
+enum MediaSource {
+    Pak(AvgpakArchive),
+    Directory(PathBuf),
+    None,
+}
+
+impl MediaSource {
+    fn read_asset(&self, uri: &str) -> Option<Vec<u8>> {
+        let normalized = uri.trim_start_matches('/').replace('\\', "/");
+        match self {
+            Self::Pak(archive) => archive.read_file(&normalized).ok(),
+            Self::Directory(root) => fs::read(root.join(&normalized)).ok(),
+            Self::None => None,
+        }
+    }
+}
+
 struct DesktopPlayerApp {
     project: Arc<Project>,
     vm: StoryVm,
+    media: MediaSource,
+    audio: DesktopAudioPlayer,
+    failed_media_uris: HashSet<String>,
     save_dir: PathBuf,
     window: Option<Arc<Window>>,
     renderer: Option<StageGpuRenderer>,
 }
 
 impl DesktopPlayerApp {
-    fn new(project: Project, save_dir: PathBuf) -> Self {
+    fn new(project: Project, media: MediaSource, save_dir: PathBuf) -> Self {
         let shared = Arc::new(project);
         let mut vm = StoryVm::new(Arc::clone(&shared));
         let _ = vm.step();
 
-        Self {
+        let mut app = Self {
             project: shared,
             vm,
+            media,
+            audio: DesktopAudioPlayer::open_or_silent(),
+            failed_media_uris: HashSet::new(),
             save_dir,
             window: None,
             renderer: None,
-        }
+        };
+        app.sync_audio_state();
+        app
     }
 
     fn request_redraw(&self) {
         if let Some(win) = &self.window {
             win.request_redraw();
+        }
+    }
+
+    /// 同步当前舞台所需背景/视差/立绘纹理至 GPU 256 MB 显存池，并同步 BGM 播放状态。
+    fn sync_stage_media(&mut self) {
+        self.sync_audio_state();
+
+        let Some(gpu) = &mut self.renderer else {
+            return;
+        };
+        let stage = self.vm.stage();
+
+        if let Some(bg_uri) = stage.background_uri.as_deref() {
+            ensure_texture_loaded(gpu, &self.media, &mut self.failed_media_uris, bg_uri);
+        }
+        for layer in &stage.parallax_layers {
+            ensure_texture_loaded(
+                gpu,
+                &self.media,
+                &mut self.failed_media_uris,
+                &layer.image_uri,
+            );
+        }
+        for portrait in &stage.portraits {
+            ensure_texture_loaded(
+                gpu,
+                &self.media,
+                &mut self.failed_media_uris,
+                &portrait.portrait_uri,
+            );
+        }
+    }
+
+    fn sync_audio_state(&mut self) {
+        match self.vm.stage().active_bgm_uri.as_deref() {
+            Some(uri) => {
+                if self.audio.active_bgm_uri().as_deref() == Some(uri)
+                    || self.failed_media_uris.contains(uri)
+                {
+                    return;
+                }
+                if let Some(bytes) = self.media.read_asset(uri) {
+                    if self.audio.play_bgm_wav(uri, &bytes, None).is_err() {
+                        self.failed_media_uris.insert(uri.to_owned());
+                    }
+                } else {
+                    self.failed_media_uris.insert(uri.to_owned());
+                }
+            }
+            None => self.audio.stop_bgm(),
         }
     }
 
@@ -73,12 +150,31 @@ impl DesktopPlayerApp {
             return;
         };
         if self.vm.restore_save_slot(&slot).is_ok() {
+            self.sync_stage_media();
             self.request_redraw();
         }
     }
 
     fn save_file_path(&self) -> PathBuf {
         self.save_dir.join("quick_slot_1.json")
+    }
+}
+
+fn ensure_texture_loaded(
+    gpu: &mut StageGpuRenderer,
+    media: &MediaSource,
+    failed: &mut HashSet<String>,
+    uri: &str,
+) {
+    if uri.is_empty() || gpu.has_cached_texture(uri) || failed.contains(uri) {
+        return;
+    }
+    let Some(bytes) = media.read_asset(uri) else {
+        failed.insert(uri.to_owned());
+        return;
+    };
+    if gpu.upload_image_bytes(uri, &bytes).is_err() {
+        failed.insert(uri.to_owned());
     }
 }
 
@@ -108,6 +204,7 @@ impl ApplicationHandler for DesktopPlayerApp {
             physical.height,
         ) {
             self.renderer = Some(gpu);
+            self.sync_stage_media();
         }
         shared_win.request_redraw();
         self.window = Some(shared_win);
@@ -128,6 +225,7 @@ impl ApplicationHandler for DesktopPlayerApp {
                 self.request_redraw();
             }
             WindowEvent::RedrawRequested => {
+                self.sync_stage_media();
                 if let Some(gpu) = &mut self.renderer {
                     let _ = gpu.render_surface_frame(self.vm.stage());
                 }
@@ -138,6 +236,7 @@ impl ApplicationHandler for DesktopPlayerApp {
                 ..
             } => {
                 let _ = self.vm.step();
+                self.sync_stage_media();
                 self.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -146,6 +245,7 @@ impl ApplicationHandler for DesktopPlayerApp {
                     MouseScrollDelta::PixelDelta(pos) => pos.y > 0.0,
                 };
                 if scrolled_up && self.vm.rollback_steps(1) > 0 {
+                    self.sync_stage_media();
                     self.request_redraw();
                 }
             }
@@ -165,6 +265,7 @@ fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, co
         KeyCode::Escape => event_loop.exit(),
         KeyCode::Space | KeyCode::Enter => {
             let _ = app.vm.step();
+            app.sync_stage_media();
             app.request_redraw();
         }
         KeyCode::Backspace => rollback_once(app),
@@ -185,23 +286,35 @@ fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, co
 
 fn rollback_once(app: &mut DesktopPlayerApp) {
     if app.vm.rollback_steps(1) > 0 {
+        app.sync_stage_media();
         app.request_redraw();
     }
 }
 
 fn choose_option(app: &mut DesktopPlayerApp, idx: usize) {
     if app.vm.choose_branch(idx).is_ok() {
+        app.sync_stage_media();
         app.request_redraw();
     }
 }
 
-fn resolve_pak_path() -> PathBuf {
+enum LaunchTarget {
+    Pak(PathBuf),
+    ProjectDir(PathBuf),
+}
+
+fn resolve_launch_target() -> LaunchTarget {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
+        if arg == "--project"
+            && let Some(val) = args.next()
+        {
+            return LaunchTarget::ProjectDir(PathBuf::from(val));
+        }
         if arg == "--pak"
             && let Some(val) = args.next()
         {
-            return PathBuf::from(val);
+            return LaunchTarget::Pak(PathBuf::from(val));
         }
     }
 
@@ -210,36 +323,57 @@ fn resolve_pak_path() -> PathBuf {
     {
         let sibling = dir.join("game.avgpak");
         if sibling.is_file() {
-            return sibling;
+            return LaunchTarget::Pak(sibling);
         }
     }
 
-    PathBuf::from("game.avgpak")
+    LaunchTarget::Pak(PathBuf::from("game.avgpak"))
 }
 
-fn load_project_from_pak(pak_path: &Path) -> Result<Project, String> {
-    let archive = AvgpakArchive::open(pak_path, &standalone_release_master_key())
-        .map_err(|err| err.to_string())?;
-    let raw_bytes = archive
-        .read_file("project.json")
-        .map_err(|err| err.to_string())?;
-    let raw_str = std::str::from_utf8(&raw_bytes).map_err(|err| err.to_string())?;
-    parse_project_json(raw_str).map_err(|err| err.to_string())
+fn load_launch_target(target: &LaunchTarget) -> (Project, MediaSource, PathBuf) {
+    match target {
+        LaunchTarget::ProjectDir(dir) => {
+            let project_file = dir.join("project.json");
+            let save_dir = dir.join("saves");
+            if let Ok(raw) = fs::read_to_string(&project_file)
+                && let Ok(project) = parse_project_json(&raw)
+            {
+                return (project, MediaSource::Directory(dir.clone()), save_dir);
+            }
+            (
+                Project::blank("standalone-fallback", "AVG Player"),
+                MediaSource::None,
+                save_dir,
+            )
+        }
+        LaunchTarget::Pak(pak_path) => {
+            let save_dir = pak_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("saves");
+            if let Ok(archive) = AvgpakArchive::open(pak_path, &standalone_release_master_key())
+                && let Ok(raw_bytes) = archive.read_file("project.json")
+                && let Ok(raw_str) = std::str::from_utf8(&raw_bytes)
+                && let Ok(project) = parse_project_json(raw_str)
+            {
+                return (project, MediaSource::Pak(archive), save_dir);
+            }
+            (
+                Project::blank("standalone-fallback", "AVG Player"),
+                MediaSource::None,
+                save_dir,
+            )
+        }
+    }
 }
 
 fn main() {
-    let pak_path = resolve_pak_path();
-    let project = load_project_from_pak(&pak_path)
-        .unwrap_or_else(|_| Project::blank("standalone-fallback", "AVG Player"));
-
-    let save_dir = pak_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("saves");
+    let target = resolve_launch_target();
+    let (project, media, save_dir) = load_launch_target(&target);
 
     let Ok(event_loop) = EventLoop::new() else {
         return;
     };
-    let mut app = DesktopPlayerApp::new(project, save_dir);
+    let mut app = DesktopPlayerApp::new(project, media, save_dir);
     let _ = event_loop.run_app(&mut app);
 }

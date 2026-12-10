@@ -1,0 +1,124 @@
+{
+  "id": "showcase-starlight",
+  "name": "星辰之畔 / Under the Starlight",
+  "resolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "active_theme": "campus-notes",
+  "steam": {
+    "enabled": true,
+    "app_id": 480,
+    "cloud_saves": true,
+    "overlay_auto_pause": true,
+    "screenshots": true
+  },
+  "initial_variables": {
+    "affection_makoto": 10,
+    "saw_rooftop_stars": false
+  },
+  "system_bindings": {},
+  "action_bindings": {},
+  "chapters": [
+    {
+      "id": "ch_01_dusk",
+      "name": "第一章：黄昏与天台",
+      "fragments": [
+        {
+          "id": "frag_main",
+          "name": "main",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_01",
+              "scene_id": "dusk_campus",
+              "background_uri": "assets/bg/dusk_campus.png",
+              "transition": { "mode": "dissolve" },
+              "transition_ms": 500
+            },
+            {
+              "type": "sound",
+              "id": "blk_02",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/starlight_bgm.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_03",
+              "character_id": "makoto",
+              "portrait_uri": "assets/characters/makoto_smile.png",
+              "anchor": "center",
+              "x_percent": 50.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_04",
+              "speaker": "真琴",
+              "portrait_id": "makoto",
+              "text": "放学后的天台风很舒服呢。要一起等到第一颗星星亮起来吗？"
+            },
+            {
+              "type": "branch",
+              "id": "blk_05",
+              "prompt": "决定今晚的去向",
+              "options": [
+                {
+                  "label": "留在天台一起看星空",
+                  "target_fragment_id": "frag_rooftop_stars"
+                },
+                {
+                  "label": "先回教室收拾画具",
+                  "target_fragment_id": "frag_dusk_walk"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frag_rooftop_stars",
+          "name": "rooftop_stars",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_06",
+              "scene_id": "starlight_rooftop",
+              "background_uri": "assets/bg/starlight_rooftop.png",
+              "transition": { "mode": "iris_circle" },
+              "transition_ms": 700
+            },
+            {
+              "type": "particle",
+              "id": "blk_07",
+              "enabled": true,
+              "preset": "fireflies",
+              "intensity": 0.65
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_08",
+              "speaker": "真琴",
+              "portrait_id": "makoto",
+              "text": "看，银河真的出来了！谢谢你陪我留下来。"
+            }
+          ]
+        },
+        {
+          "id": "frag_dusk_walk",
+          "name": "dusk_walk",
+          "blocks": [
+            {
+              "type": "dialogue",
+              "id": "blk_09",
+              "speaker": "真琴",
+              "portrait_id": "makoto",
+              "text": "也是呢，明天还有社团展示。那我们明天再一起看星星吧！"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

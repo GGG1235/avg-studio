@@ -6,6 +6,7 @@ use crate::pipeline::{
     MAX_STAGE_QUADS, PostProcessUniforms, QuadInstance, StageGpuResources, StageUniforms,
     allocate_post_target, create_stage_gpu_resources,
 };
+use crate::texture_cache::{DEFAULT_VRAM_BUDGET_BYTES, GpuTextureCache, TextureCacheError};
 use crate::typography::TypographyAtlas;
 use avg_schema::{CurtainMode, DialogueStyleKind};
 use raw_window_handle::{
@@ -64,6 +65,14 @@ impl HasDisplayHandle for ForeignWindowTarget {
     }
 }
 
+#[derive(Clone, Copy)]
+enum StageDrawRun {
+    /// 绑定字形图集与纯色批处理（单次 DrawCall 绘制连续实例范围）。
+    AtlasBatch { start: u32, end: u32 },
+    /// 绑定指定 LRU 槽位的独立纹理并绘制单个精灵实例。
+    TexturedQuad { slot_idx: usize, instance_idx: u32 },
+}
+
 /// 跨平台 `wgpu` 舞台渲染核心。
 pub struct StageGpuRenderer {
     device: wgpu::Device,
@@ -76,7 +85,9 @@ pub struct StageGpuRenderer {
     frame_counter: u64,
     gpu: StageGpuResources,
     typography: TypographyAtlas,
+    texture_cache: GpuTextureCache,
     instance_scratch: Vec<QuadInstance>,
+    draw_runs_scratch: Vec<StageDrawRun>,
     display_line_scratch: String,
 }
 
@@ -171,7 +182,9 @@ impl StageGpuRenderer {
             frame_counter: 0,
             gpu,
             typography: TypographyAtlas::new_with_system_fallback(),
+            texture_cache: GpuTextureCache::new(DEFAULT_VRAM_BUDGET_BYTES),
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
+            draw_runs_scratch: Vec::with_capacity(32),
             display_line_scratch: String::with_capacity(512),
         })
     }
@@ -236,9 +249,49 @@ impl StageGpuRenderer {
             frame_counter: 0,
             gpu,
             typography: TypographyAtlas::new_with_system_fallback(),
+            texture_cache: GpuTextureCache::new(DEFAULT_VRAM_BUDGET_BYTES),
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
+            draw_runs_scratch: Vec::with_capacity(32),
             display_line_scratch: String::with_capacity(512),
         })
+    }
+
+    /// 解码 PNG / JPEG / WebP 图像字节并上传至受控 256 MB 显存池（命中缓存时零开销直接返回）。
+    pub fn upload_image_bytes(
+        &mut self,
+        uri: &str,
+        encoded_bytes: &[u8],
+    ) -> Result<(), TextureCacheError> {
+        let _ = self.texture_cache.upload_encoded_image(
+            &self.device,
+            &self.queue,
+            &self.gpu.stage_bgl,
+            &self.gpu.uniform_buffer,
+            &self.gpu.stage_sampler,
+            uri,
+            encoded_bytes,
+        )?;
+        Ok(())
+    }
+
+    /// 检查指定资产 URI 是否已上传至 GPU 显存池。
+    pub fn has_cached_texture(&self, uri: &str) -> bool {
+        self.texture_cache.contains(uri)
+    }
+
+    /// 返回当前纹理池已占用的 GPU 显存字节数。
+    pub fn vram_used_bytes(&self) -> usize {
+        self.texture_cache.vram_used_bytes()
+    }
+
+    /// 返回当前常驻 GPU 显存的纹理张数。
+    pub fn cached_texture_count(&self) -> usize {
+        self.texture_cache.cached_count()
+    }
+
+    /// 动态调整 GPU 纹理池显存预算上限并立即执行超限 LRU 淘汰。
+    pub fn set_vram_budget_bytes(&mut self, budget_bytes: usize) {
+        self.texture_cache.set_budget_bytes(budget_bytes);
     }
 
     /// 调整渲染视口物理像素尺寸并按需重新分配 Ping-Pong 后处理纹理（非每帧路径）。
@@ -406,30 +459,49 @@ impl StageGpuRenderer {
         let cam_dy = state.camera_offset[1];
 
         self.instance_scratch.clear();
+        self.draw_runs_scratch.clear();
 
-        // 1. 多层视差复合背景与基础场景底色
-        let bg_color = if state.background_scene_id.is_some() {
-            [0.10, 0.16, 0.26, 1.0]
+        // 1. 多层视差复合背景与基础场景（已加载真实贴图时直出 GPU 纹理，否则退回色块占位）
+        if let Some(bg_uri) = state.background_uri.as_deref()
+            && let Some(slot_idx) = self.texture_cache.touch_slot(bg_uri)
+        {
+            self.push_textured_quad(
+                slot_idx,
+                [-cam_dx, -cam_dy, w * zoom, h * zoom],
+                [1.0, 1.0, 1.0, 1.0],
+            );
         } else {
-            [0.05, 0.06, 0.08, 1.0]
-        };
-        self.push_quad([0.0, 0.0, w, h], [0.0, 0.0, 0.0, 0.0], bg_color, 0.0);
+            let bg_color = if state.background_scene_id.is_some() {
+                [0.10, 0.16, 0.26, 1.0]
+            } else {
+                [0.05, 0.06, 0.08, 1.0]
+            };
+            self.push_quad([0.0, 0.0, w, h], [0.0, 0.0, 0.0, 0.0], bg_color, 0.0);
+        }
 
         for (layer_idx, layer) in state.parallax_layers.iter().enumerate() {
             let parallax_x =
                 state.mouse_norm_offset[0] * state.mouse_parallax_amplitude * layer.parallax_factor;
             let parallax_y =
                 state.mouse_norm_offset[1] * state.mouse_parallax_amplitude * layer.parallax_factor;
-            let shade = (0.14 + (layer_idx as f32) * 0.06).min(0.45);
-            self.push_quad(
-                [parallax_x - cam_dx, parallax_y - cam_dy, w * zoom, h * zoom],
-                [0.0, 0.0, 0.0, 0.0],
-                [shade * 0.7, shade * 0.9, shade * 1.2, 0.45],
-                0.0,
-            );
+            if let Some(slot_idx) = self.texture_cache.touch_slot(&layer.image_uri) {
+                self.push_textured_quad(
+                    slot_idx,
+                    [parallax_x - cam_dx, parallax_y - cam_dy, w * zoom, h * zoom],
+                    [1.0, 1.0, 1.0, 1.0],
+                );
+            } else {
+                let shade = (0.14 + (layer_idx as f32) * 0.06).min(0.45);
+                self.push_quad(
+                    [parallax_x - cam_dx, parallax_y - cam_dy, w * zoom, h * zoom],
+                    [0.0, 0.0, 0.0, 0.0],
+                    [shade * 0.7, shade * 0.9, shade * 1.2, 0.45],
+                    0.0,
+                );
+            }
         }
 
-        // 2. 在场角色立绘（应用说话人焦点规则自动高亮/压暗及缩放）
+        // 2. 在场角色立绘（应用说话人焦点规则自动高亮/压暗及缩放；已上传纹理时按原始宽高比渲染）
         let active_speaker = state.dialogue.as_ref().and_then(|d| d.speaker.as_deref());
         for portrait in &state.portraits {
             let is_speaking =
@@ -446,20 +518,36 @@ impl StageGpuRenderer {
             };
 
             let total_scale = portrait.scale * focus_scale * zoom;
-            let pw = w * 0.22 * total_scale;
             let ph = h * 0.72 * total_scale;
-            let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx;
-            let py = (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy;
-            self.push_quad(
-                [px, py, pw, ph],
-                [0.0, 0.0, 0.0, 0.0],
-                [0.28 * dim_mult, 0.52 * dim_mult, 0.78 * dim_mult, 0.92],
-                0.0,
-            );
+            if let Some(slot_idx) = self.texture_cache.touch_slot(&portrait.portrait_uri) {
+                let aspect = self
+                    .texture_cache
+                    .dimensions(slot_idx)
+                    .map_or(0.55, |(tw, th)| (tw as f32) / (th.max(1) as f32));
+                let pw = ph * aspect;
+                let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx;
+                let py = (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy;
+                self.push_textured_quad(
+                    slot_idx,
+                    [px, py, pw, ph],
+                    [dim_mult, dim_mult, dim_mult, 1.0],
+                );
+            } else {
+                let pw = w * 0.22 * total_scale;
+                let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx;
+                let py = (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy;
+                self.push_quad(
+                    [px, py, pw, ph],
+                    [0.0, 0.0, 0.0, 0.0],
+                    [0.28 * dim_mult, 0.52 * dim_mult, 0.78 * dim_mult, 0.92],
+                    0.0,
+                );
+            }
         }
 
         // 3. 确定性环境 GPU 粒子实例
         if let Some((preset, intensity)) = state.active_particles {
+            let particle_start = self.instance_scratch.len() as u32;
             emit_particles_into_scratch(
                 preset,
                 intensity,
@@ -468,6 +556,8 @@ impl StageGpuRenderer {
                 h,
                 &mut self.instance_scratch,
             );
+            let particle_end = self.instance_scratch.len() as u32;
+            self.record_atlas_range(particle_start, particle_end);
         }
 
         // 4. 电影宽银幕黑边或全屏幕布
@@ -526,6 +616,7 @@ impl StageGpuRenderer {
             });
             let visible_limit = (speaker_prefix_len + dlg.revealed_glyphs).min(shaped.len());
 
+            let glyph_start = self.instance_scratch.len() as u32;
             for &g in shaped.iter().take(visible_limit) {
                 if self.instance_scratch.len() >= MAX_STAGE_QUADS {
                     break;
@@ -537,6 +628,8 @@ impl StageGpuRenderer {
                     mode: 1.0,
                 });
             }
+            let glyph_end = self.instance_scratch.len() as u32;
+            self.record_atlas_range(glyph_start, glyph_end);
 
             let (_was_cleared, uploads) = self.typography.drain_pending_uploads();
             for item in uploads {
@@ -586,13 +679,46 @@ impl StageGpuRenderer {
 
     fn push_quad(&mut self, rect_px: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], mode: f32) {
         if self.instance_scratch.len() < MAX_STAGE_QUADS {
+            let idx = self.instance_scratch.len() as u32;
             self.instance_scratch.push(QuadInstance {
                 rect_px,
                 uv_rect,
                 color,
                 mode,
             });
+            self.record_atlas_range(idx, idx + 1);
         }
+    }
+
+    fn push_textured_quad(&mut self, slot_idx: usize, rect_px: [f32; 4], color: [f32; 4]) {
+        if self.instance_scratch.len() < MAX_STAGE_QUADS {
+            let instance_idx = self.instance_scratch.len() as u32;
+            self.instance_scratch.push(QuadInstance {
+                rect_px,
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
+                color,
+                mode: 1.0,
+            });
+            self.draw_runs_scratch.push(StageDrawRun::TexturedQuad {
+                slot_idx,
+                instance_idx,
+            });
+        }
+    }
+
+    fn record_atlas_range(&mut self, start: u32, end: u32) {
+        if start >= end {
+            return;
+        }
+        if let Some(StageDrawRun::AtlasBatch { end: prev_end, .. }) =
+            self.draw_runs_scratch.last_mut()
+            && *prev_end == start
+        {
+            *prev_end = end;
+            return;
+        }
+        self.draw_runs_scratch
+            .push(StageDrawRun::AtlasBatch { start, end });
     }
 
     fn encode_stage_pass(
@@ -618,9 +744,24 @@ impl StageGpuRenderer {
 
         if instance_count > 0 {
             pass.set_pipeline(&self.gpu.pipeline);
-            pass.set_bind_group(0, &self.gpu.bind_group, &[]);
             pass.set_vertex_buffer(0, self.gpu.instance_buffer.slice(..));
-            pass.draw(0..6, 0..instance_count);
+            for &run in &self.draw_runs_scratch {
+                match run {
+                    StageDrawRun::AtlasBatch { start, end } => {
+                        pass.set_bind_group(0, &self.gpu.bind_group, &[]);
+                        pass.draw(0..6, start..end);
+                    }
+                    StageDrawRun::TexturedQuad {
+                        slot_idx,
+                        instance_idx,
+                    } => {
+                        if let Some(bg) = self.texture_cache.bind_group(slot_idx) {
+                            pass.set_bind_group(0, bg, &[]);
+                            pass.draw(0..6, instance_idx..(instance_idx + 1));
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -9,6 +9,7 @@
 mod particles;
 mod pipeline;
 pub mod renderer;
+pub mod texture_cache;
 pub mod typography;
 
 use avg_schema::{
@@ -19,6 +20,10 @@ pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
 pub use renderer::{StageGpuRenderer, StageRenderError};
 use serde::{Deserialize, Serialize};
+pub use texture_cache::{
+    DEFAULT_VRAM_BUDGET_BYTES, DecodedRgbaImage, GpuTextureCache, TextureCacheError,
+    decode_image_to_rgba8,
+};
 pub use typography::{GLYPH_ATLAS_SIZE_PX, PositionedGlyph, TypographyAtlas};
 
 const INITIAL_PORTRAIT_CAPACITY: usize = 8;
@@ -260,5 +265,52 @@ mod tests {
         let rgba = renderer.render_headless_rgba(&stage);
         assert_eq!(rgba.len(), 320 * 180 * 4);
         assert!(rgba.chunks_exact(4).any(|px| px[0] > 15 || px[2] > 25));
+    }
+
+    #[test]
+    fn headless_wgpu_decodes_png_renders_textured_stage_and_enforces_lru_vram_budget() {
+        let Ok(mut renderer) = StageGpuRenderer::new_headless(64, 64) else {
+            return;
+        };
+
+        // 构造纯红色 16x16 PNG 与纯绿色 16x16 PNG（每张 RGBA8 占用 1024 字节）
+        let encode_solid_png = |r: u8, g: u8, b: u8| -> Vec<u8> {
+            let mut buf = Vec::new();
+            let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([r, g, b, 255]));
+            img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+                .expect("encode png");
+            buf
+        };
+
+        let red_png = encode_solid_png(240, 20, 20);
+        let green_png = encode_solid_png(20, 230, 30);
+
+        // 将预算收紧为 1024 字节，验证上传第二张纹理时第一张按 LRU 自动淘汰
+        renderer.set_vram_budget_bytes(1024);
+        renderer
+            .upload_image_bytes("bg/red.png", &red_png)
+            .expect("upload red");
+        assert!(renderer.has_cached_texture("bg/red.png"));
+        assert_eq!(renderer.vram_used_bytes(), 1024);
+
+        renderer
+            .upload_image_bytes("bg/green.png", &green_png)
+            .expect("upload green");
+        assert!(!renderer.has_cached_texture("bg/red.png"));
+        assert!(renderer.has_cached_texture("bg/green.png"));
+        assert_eq!(renderer.cached_texture_count(), 1);
+        assert_eq!(renderer.vram_used_bytes(), 1024);
+
+        // 使用绿色真实纹理作为背景并执行无头 GPU 渲染，验证中心像素呈高绿低红
+        let mut stage = StageState::new();
+        stage.background_uri = Some("bg/green.png".to_owned());
+        let rgba = renderer.render_headless_rgba(&stage);
+        let center_offset = ((32 * 64) + 32) * 4;
+        let r = rgba[center_offset];
+        let g = rgba[center_offset + 1];
+        assert!(
+            g > 180 && r < 60,
+            "expected green textured pixel, got R={r} G={g}"
+        );
     }
 }

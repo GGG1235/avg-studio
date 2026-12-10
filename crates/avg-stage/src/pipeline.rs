@@ -100,6 +100,8 @@ pub(crate) struct PostProcessTarget {
 
 pub(crate) struct StageGpuResources {
     pub pipeline: wgpu::RenderPipeline,
+    pub stage_bgl: wgpu::BindGroupLayout,
+    pub stage_sampler: wgpu::Sampler,
     pub uniform_buffer: wgpu::Buffer,
     pub instance_buffer: wgpu::Buffer,
     pub atlas_texture: wgpu::Texture,
@@ -300,6 +302,8 @@ pub(crate) fn create_stage_gpu_resources(
 
     StageGpuResources {
         pipeline,
+        stage_bgl: bind_group_layout,
+        stage_sampler: atlas_sampler,
         uniform_buffer,
         instance_buffer,
         atlas_texture,

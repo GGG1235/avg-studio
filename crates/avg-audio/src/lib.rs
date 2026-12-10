@@ -5,6 +5,9 @@
 //! 2. 在素材导入/构建期按 20 ms（50 FPS）帧率离线提取 RMS 能量与过零率（ZCR）特征并映射为 5 种口型状态，
 //!    导出为紧凑 `.lipsync` JSON，运行时零 AI 算力消耗即可驱动 Live2D 嘴部参数或静态立绘三帧差分。
 
+pub mod playback;
+
+pub use playback::{AudioMixer, DesktopAudioPlayer, OUTPUT_SAMPLE_RATE_HZ};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -256,5 +259,31 @@ mod tests {
 
         let marker = BgmLoopMarker::new("bgm/main.ogg", 48_000, 4_000, 64_000).unwrap();
         assert_eq!(marker.loop_sample_bounds(), (192_000, 3_072_000));
+    }
+
+    #[test]
+    fn audio_mixer_respects_intro_loop_marker_and_overlays_voice_without_clipping() {
+        let mut mixer = AudioMixer::new();
+        // 构造 100ms 的 44.1kHz BGM：前 50ms 静音（Intro），后 50ms 恒定 0.5（Loop 区）
+        let mut bgm_samples = vec![0.0_f32; 2205];
+        bgm_samples.extend(vec![0.5_f32; 2205]);
+        let marker = BgmLoopMarker::new("audio/bgm.wav", 44_100, 50, 100).expect("valid marker");
+        mixer.set_bgm(
+            "audio/bgm.wav",
+            DecodedMonoPcm {
+                sample_rate_hz: 44_100,
+                samples: bgm_samples,
+            },
+            Some(&marker),
+        );
+
+        // 混音 150ms（超过原曲长度，验证不会退回前奏静音区而是一直保持在 Loop 区）
+        let mut out = vec![0.0_f32; 6615 * 2];
+        mixer.mix_interleaved_stereo(&mut out);
+
+        // 前奏早期帧应为静音，循环回绕后的尾部帧应保持非零且不爆音
+        assert_eq!(out[0], 0.0);
+        let tail_sample = out[out.len() - 1];
+        assert!(tail_sample > 0.25 && tail_sample <= 1.0);
     }
 }

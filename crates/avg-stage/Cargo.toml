@@ -8,6 +8,7 @@ license.workspace = true
 avg-schema = { path = "../avg-schema" }
 bytemuck.workspace = true
 cosmic-text.workspace = true
+image.workspace = true
 pollster.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
