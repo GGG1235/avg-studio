@@ -1,0 +1,43 @@
+{
+  "id": "template-blank-001",
+  "name": "Blank Project",
+  "resolution": {
+    "width": 1920,
+    "height": 1080
+  },
+  "initial_variables": {},
+  "system_bindings": {
+    "internal.system.title": "builtin-default-shell/title-screen",
+    "internal.system.save": "builtin-default-shell/save-screen",
+    "internal.system.load": "builtin-default-shell/save-screen",
+    "internal.system.settings": "builtin-default-shell/settings-screen",
+    "internal.system.history": "builtin-default-shell/history-screen",
+    "internal.system.gallery": "builtin-default-shell/gallery-screen"
+  },
+  "chapters": [
+    {
+      "id": "ch-01",
+      "name": "01",
+      "fragments": [
+        {
+          "id": "frag-main",
+          "name": "main",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk-scene-01",
+              "scene_id": "opening",
+              "background_uri": "backgrounds/opening.webp",
+              "transition_ms": 500
+            },
+            {
+              "type": "narration",
+              "id": "blk-narration-01",
+              "text": "..."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

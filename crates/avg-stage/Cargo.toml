@@ -1,0 +1,12 @@
+[package]
+name = "avg-stage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+avg-schema = { path = "../avg-schema" }
+serde.workspace = true
+
+[lints]
+workspace = true

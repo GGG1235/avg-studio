@@ -1,0 +1,22 @@
+# Rust 构建产物
+/target/
+
+# .NET / Windows 原生壳构建产物
+**/bin/
+**/obj/
+.vs/
+*.user
+
+# macOS / Swift 原生壳构建产物
+.DS_Store
+.build/
+DerivedData/
+*.xcuserdata/
+
+# 编辑器与临时文件
+.idea/
+.vscode/*
+!.vscode/settings.json
+*.tmp
+*.log
+*.avgpak

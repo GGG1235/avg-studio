@@ -1,0 +1,150 @@
+//! 舞台渲染状态与零每帧分配管线模型。
+//!
+//! 设计要点：
+//! 1. 预分配角色立绘槽位容量，状态重置时原地清空并复用底层缓冲区，避免帧循环堆内存抖动。
+//! 2. 台词切换时仅计算一次总字形数（后续对接 `cosmic-text` 字形图集），打字机推进只递增可见字形计数，绝不每帧重排文字。
+
+use avg_schema::Resolution;
+use serde::{Deserialize, Serialize};
+
+/// 默认预分配的同屏立绘槽位数，覆盖绝大多数视觉小说同屏人数上限。
+const INITIAL_PORTRAIT_CAPACITY: usize = 8;
+
+/// 宿主原生窗口传入 `wgpu` 的视口表面配置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewportConfig {
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub logical_resolution: Resolution,
+    pub vsync_enabled: bool,
+}
+
+/// 当前在场单名角色的立绘布置状态。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StagePortrait {
+    pub character_id: String,
+    pub portrait_uri: String,
+    pub x_percent: f32,
+    pub y_percent: f32,
+}
+
+/// 当前对话框正在展示的台词及其打字机字形揭示进度。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveDialogue {
+    pub speaker: Option<String>,
+    pub text: String,
+    /// 切句时一次性排版得出的总字形数。
+    pub total_glyphs: usize,
+    /// 当前帧允许绘制的字形实例数；打字机动画仅递增此数值，避免每帧重新排版。
+    pub revealed_glyphs: usize,
+}
+
+/// 舞台即时视觉快照（供 `wgpu` 渲染器消费及 Rollback 快照快速恢复）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StageState {
+    pub background_scene_id: Option<String>,
+    pub background_uri: Option<String>,
+    pub active_bgm_uri: Option<String>,
+    pub portraits: Vec<StagePortrait>,
+    pub dialogue: Option<ActiveDialogue>,
+}
+
+impl Default for StageState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StageState {
+    /// 创建带预分配立绘容器的空白舞台状态。
+    pub fn new() -> Self {
+        Self {
+            background_scene_id: None,
+            background_uri: None,
+            active_bgm_uri: None,
+            portraits: Vec::with_capacity(INITIAL_PORTRAIT_CAPACITY),
+            dialogue: None,
+        }
+    }
+
+    /// 原地清空舞台内容但保留已分配的 `Vec` 容量，用于快速状态重建。
+    pub fn clear_reusing_capacity(&mut self) {
+        self.background_scene_id = None;
+        self.background_uri = None;
+        self.active_bgm_uri = None;
+        self.portraits.clear();
+        self.dialogue = None;
+    }
+
+    /// 更新或插入在场角色立绘；同角色已在场时直接原地覆盖坐标与贴图。
+    pub fn upsert_portrait(
+        &mut self,
+        character_id: &str,
+        portrait_uri: &str,
+        x_percent: f32,
+        y_percent: f32,
+    ) {
+        if let Some(existing) = self
+            .portraits
+            .iter_mut()
+            .find(|p| p.character_id == character_id)
+        {
+            existing.portrait_uri.clear();
+            existing.portrait_uri.push_str(portrait_uri);
+            existing.x_percent = x_percent;
+            existing.y_percent = y_percent;
+            return;
+        }
+
+        self.portraits.push(StagePortrait {
+            character_id: character_id.to_owned(),
+            portrait_uri: portrait_uri.to_owned(),
+            x_percent,
+            y_percent,
+        });
+    }
+
+    /// 切换当前台词并一次性记录字形总数，初始揭示 0 个字形以启动打字机推进。
+    pub fn set_dialogue_line(&mut self, speaker: Option<String>, text: String) {
+        let total_glyphs = text.chars().count();
+        self.dialogue = Some(ActiveDialogue {
+            speaker,
+            text,
+            total_glyphs,
+            revealed_glyphs: 0,
+        });
+    }
+
+    /// 推进打字机可见字形数；若已全部揭示则返回 `true`。
+    pub fn advance_typewriter(&mut self, glyph_step: usize) -> bool {
+        let Some(line) = &mut self.dialogue else {
+            return true;
+        };
+        line.revealed_glyphs = (line.revealed_glyphs + glyph_step).min(line.total_glyphs);
+        line.revealed_glyphs == line.total_glyphs
+    }
+
+    /// 玩家在打字机中途点击推进时，立即揭示整句全部字形。
+    pub fn reveal_all_glyphs(&mut self) {
+        if let Some(line) = &mut self.dialogue {
+            line.revealed_glyphs = line.total_glyphs;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typewriter_advances_without_reshaping_text() {
+        let mut stage = StageState::new();
+        stage.set_dialogue_line(Some("Makoto".to_owned()), "你好世界".to_owned());
+
+        assert!(!stage.advance_typewriter(2));
+        assert_eq!(stage.dialogue.as_ref().map(|d| d.revealed_glyphs), Some(2));
+
+        assert!(stage.advance_typewriter(5));
+        assert_eq!(stage.dialogue.as_ref().map(|d| d.revealed_glyphs), Some(4));
+    }
+}
