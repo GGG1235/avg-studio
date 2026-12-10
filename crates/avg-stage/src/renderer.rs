@@ -1,5 +1,6 @@
 //! `wgpu` 硬件加速 2D 舞台渲染器（含多层视差、GPU 环境粒子、单 Pass 融合滤镜/转场及零开销恒等旁路）。
 
+use crate::mesh3d::{Mesh3dError, Stage3dMeshPass};
 use crate::particles::emit_particles_into_scratch;
 use crate::pipeline::{
     MAX_STAGE_QUADS, PostProcessUniforms, QuadInstance, StageGpuResources, StageUniforms,
@@ -84,6 +85,7 @@ pub struct StageGpuRenderer {
     height: u32,
     frame_counter: u64,
     gpu: StageGpuResources,
+    mesh3d: Stage3dMeshPass,
     typography: TypographyAtlas,
     texture_cache: GpuTextureCache,
     instance_scratch: Vec<QuadInstance>,
@@ -172,6 +174,7 @@ impl StageGpuRenderer {
         let h = height.max(1);
         let target_format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let gpu = create_stage_gpu_resources(&device, target_format, w, h);
+        let mesh3d = Stage3dMeshPass::new(&device, target_format, w, h);
         Ok(Self {
             device,
             queue,
@@ -182,6 +185,7 @@ impl StageGpuRenderer {
             height: h,
             frame_counter: 0,
             gpu,
+            mesh3d,
             typography: TypographyAtlas::new_with_system_fallback(),
             texture_cache: GpuTextureCache::new(DEFAULT_VRAM_BUDGET_BYTES),
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
@@ -240,6 +244,7 @@ impl StageGpuRenderer {
         surface.configure(&device, &config);
 
         let gpu = create_stage_gpu_resources(&device, format, width, height);
+        let mesh3d = Stage3dMeshPass::new(&device, format, width, height);
         Ok(Self {
             device,
             queue,
@@ -250,6 +255,7 @@ impl StageGpuRenderer {
             height,
             frame_counter: 0,
             gpu,
+            mesh3d,
             typography: TypographyAtlas::new_with_system_fallback(),
             texture_cache: GpuTextureCache::new(DEFAULT_VRAM_BUDGET_BYTES),
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
@@ -280,6 +286,21 @@ impl StageGpuRenderer {
     /// 检查指定资产 URI 是否已上传至 GPU 显存池。
     pub fn has_cached_texture(&self, uri: &str) -> bool {
         self.texture_cache.contains(uri)
+    }
+
+    /// 返回当前显存池中是否存在正在循环播放的动态图（GIF / APNG）。
+    pub fn has_animated_textures(&self) -> bool {
+        self.texture_cache.has_animated_textures()
+    }
+
+    /// 检查指定 `.glb` / `.gltf` 3D 模型是否已上传至 GPU 缓冲。
+    pub fn has_cached_mesh(&self, uri: &str) -> bool {
+        self.mesh3d.has_mesh(uri)
+    }
+
+    /// 解析 `.glb` / `.gltf` 二进制或文本资产并上传至原生 `wgpu` 3D 渲染管线。
+    pub fn upload_gltf_bytes(&mut self, uri: &str, bytes: &[u8]) -> Result<(), Mesh3dError> {
+        self.mesh3d.upload_gltf_bytes(&self.device, uri, bytes)
     }
 
     /// 返回当前纹理池已占用的 GPU 显存字节数。
@@ -320,6 +341,7 @@ impl StageGpuRenderer {
                 &self.gpu.post_sampler,
             );
         }
+        self.mesh3d.resize(&self.device, width, height);
     }
 
     /// 将当前 `StageState` 渲染并提交到绑定的原生窗口表面（未开滤镜/转场时单 Pass 直出，零每帧堆分配）。
@@ -438,6 +460,7 @@ impl StageGpuRenderer {
 
         if !needs_post_pass {
             self.encode_stage_pass(encoder, final_view, instance_count);
+            self.encode_optional_3d_pass(encoder, final_view, state, time_sec);
             return;
         }
 
@@ -455,7 +478,39 @@ impl StageGpuRenderer {
         );
 
         self.encode_stage_pass(encoder, &self.gpu.post_target.view, instance_count);
+        self.encode_optional_3d_pass(encoder, &self.gpu.post_target.view, state, time_sec);
         self.encode_post_pass(encoder, final_view);
+    }
+
+    fn encode_optional_3d_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        state: &StageState,
+        time_sec: f32,
+    ) {
+        let Some(scene3d) = &state.active_3d_scene else {
+            return;
+        };
+        let aspect = (self.width as f32) / (self.height.max(1) as f32);
+        let parallax_yaw = state.mouse_norm_offset[0] * 14.0;
+        let parallax_pitch = state.mouse_norm_offset[1] * 8.0;
+        let yaw_rad =
+            (scene3d.camera_yaw_deg + scene3d.auto_rotate_deg_per_sec * time_sec + parallax_yaw)
+                .to_radians();
+        let pitch_rad = (scene3d.camera_pitch_deg + parallax_pitch)
+            .clamp(-80.0, 80.0)
+            .to_radians();
+        self.mesh3d.encode_pass(
+            &self.queue,
+            encoder,
+            target_view,
+            &scene3d.model_uri,
+            aspect,
+            yaw_rad,
+            pitch_rad,
+            scene3d.camera_distance,
+        );
     }
 
     fn prepare_gpu_buffers(&mut self, state: &StageState, time_sec: f32) -> u32 {
@@ -468,15 +523,21 @@ impl StageGpuRenderer {
         self.instance_scratch.clear();
         self.draw_runs_scratch.clear();
 
-        // 1. 多层视差复合背景与基础场景（已加载真实贴图时直出 GPU 纹理，否则退回色块占位）
+        let elapsed_ms = (time_sec * 1000.0) as u64;
+        let persp = state.stage_3d_perspective.clamp(0.0, 1.0);
+        let bg_parallax_x = state.mouse_norm_offset[0] * persp * 18.0;
+        let bg_parallax_y = state.mouse_norm_offset[1] * persp * 10.0;
+        let bg_overscan = 1.0 + persp * 0.06;
+
+        // 1. 多层视差复合背景与基础场景（默认纯 2D；支持静态图与动态 GIF/APNG，按需启用 2.5D 深度视差）
         if let Some(bg_uri) = state.background_uri.as_deref()
-            && let Some(slot_idx) = self.texture_cache.touch_slot(bg_uri)
+            && let Some(slot_idx) = self.texture_cache.touch_slot_at(bg_uri, elapsed_ms)
         {
-            self.push_textured_quad(
-                slot_idx,
-                [-cam_dx, -cam_dy, w * zoom, h * zoom],
-                [1.0, 1.0, 1.0, 1.0],
-            );
+            let bw = w * zoom * bg_overscan;
+            let bh = h * zoom * bg_overscan;
+            let bx = -(bw - w) * 0.5 - cam_dx - bg_parallax_x;
+            let by = -(bh - h) * 0.5 - cam_dy - bg_parallax_y;
+            self.push_textured_quad(slot_idx, [bx, by, bw, bh], [1.0, 1.0, 1.0, 1.0]);
         } else {
             let bg_color = if state.background_scene_id.is_some() {
                 [0.10, 0.16, 0.26, 1.0]
@@ -487,11 +548,13 @@ impl StageGpuRenderer {
         }
 
         for (layer_idx, layer) in state.parallax_layers.iter().enumerate() {
-            let parallax_x =
-                state.mouse_norm_offset[0] * state.mouse_parallax_amplitude * layer.parallax_factor;
-            let parallax_y =
-                state.mouse_norm_offset[1] * state.mouse_parallax_amplitude * layer.parallax_factor;
-            if let Some(slot_idx) = self.texture_cache.touch_slot(&layer.image_uri) {
+            let amp = state.mouse_parallax_amplitude + persp * 26.0;
+            let parallax_x = state.mouse_norm_offset[0] * amp * layer.parallax_factor;
+            let parallax_y = state.mouse_norm_offset[1] * amp * layer.parallax_factor;
+            if let Some(slot_idx) = self
+                .texture_cache
+                .touch_slot_at(&layer.image_uri, elapsed_ms)
+            {
                 self.push_textured_quad(
                     slot_idx,
                     [parallax_x - cam_dx, parallax_y - cam_dy, w * zoom, h * zoom],
@@ -508,9 +571,9 @@ impl StageGpuRenderer {
             }
         }
 
-        // 2. 在场角色立绘（应用说话人焦点规则自动高亮/压暗及缩放；已上传纹理时按原始宽高比渲染）
+        // 2. 在场角色立绘（默认静态 2D；按需启用 2.5D 深度视差、动态 GIF/APNG 与 Live2D 风格柔和呼吸）
         let active_speaker = state.dialogue.as_ref().and_then(|d| d.speaker.as_deref());
-        for portrait in &state.portraits {
+        for (p_idx, portrait) in state.portraits.iter().enumerate() {
             let is_speaking =
                 active_speaker.is_some_and(|s| s.eq_ignore_ascii_case(&portrait.character_id));
             let (dim_mult, focus_scale) = match state.speaker_focus_rule {
@@ -524,16 +587,33 @@ impl StageGpuRenderer {
                 _ => (1.0, 1.0),
             };
 
-            let total_scale = portrait.scale * focus_scale * zoom;
+            let z = portrait.z_depth.clamp(-1.0, 1.0);
+            let depth_scale = 1.0 / (1.0 + z * persp * 0.35);
+            let breath_amp = portrait.breath_amplitude.clamp(0.0, 0.06);
+            let breath_wave = if breath_amp > 0.0 {
+                (time_sec * 2.1 + (p_idx as f32) * 1.3).sin()
+            } else {
+                0.0
+            };
+            let breath_scale = 1.0 + breath_wave * breath_amp;
+            let breath_dy = -breath_wave * breath_amp * h * 0.22;
+            let p_parallax_x = state.mouse_norm_offset[0] * persp * (1.0 - z * 0.6) * 28.0;
+            let p_parallax_y = state.mouse_norm_offset[1] * persp * (1.0 - z * 0.6) * 14.0;
+
+            let total_scale = portrait.scale * focus_scale * zoom * depth_scale * breath_scale;
             let ph = h * 0.72 * total_scale;
-            if let Some(slot_idx) = self.texture_cache.touch_slot(&portrait.portrait_uri) {
+            if let Some(slot_idx) = self
+                .texture_cache
+                .touch_slot_at(&portrait.portrait_uri, elapsed_ms)
+            {
                 let aspect = self
                     .texture_cache
                     .dimensions(slot_idx)
                     .map_or(0.55, |(tw, th)| (tw as f32) / (th.max(1) as f32));
                 let pw = ph * aspect;
-                let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx;
-                let py = (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy;
+                let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx + p_parallax_x;
+                let py =
+                    (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy + p_parallax_y + breath_dy;
                 self.push_textured_quad(
                     slot_idx,
                     [px, py, pw, ph],
@@ -541,8 +621,9 @@ impl StageGpuRenderer {
                 );
             } else {
                 let pw = w * 0.22 * total_scale;
-                let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx;
-                let py = (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy;
+                let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx + p_parallax_x;
+                let py =
+                    (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy + p_parallax_y + breath_dy;
                 self.push_quad(
                     [px, py, pw, ph],
                     [0.0, 0.0, 0.0, 0.0],

@@ -4,8 +4,13 @@
 //! 1. 遵循性能规范 9.2：默认显存上限 256 MB；超限时自动按最近最少使用（LRU）顺序淘汰旧纹理。
 //! 2. 每张纹理在上传时一次性构建复用于 `stage.wgsl` 的 `wgpu::BindGroup`，渲染热路径通过整型槽位索引直接绑定，实现零每帧堆分配。
 
+use image::AnimationDecoder;
 use std::collections::HashMap;
+use std::io::Cursor;
 use thiserror::Error;
+
+/// 单条动态图（GIF / APNG）允许缓存的最大帧数，防止异常超大动图耗尽显存。
+const MAX_ANIMATED_FRAMES: usize = 120;
 
 /// 默认 GPU 纹理显存池上限（256 MiB）。
 pub const DEFAULT_VRAM_BUDGET_BYTES: usize = 256 * 1024 * 1024;
@@ -44,6 +49,94 @@ pub fn decode_image_to_rgba8(bytes: &[u8]) -> Result<DecodedRgbaImage, TextureCa
     })
 }
 
+/// 解码后的单帧动态图数据（RGBA8 + 帧持续毫秒数）。
+#[derive(Debug, Clone)]
+pub struct DecodedAnimationFrame {
+    pub width: u32,
+    pub height: u32,
+    pub delay_ms: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// 尝试将动态 GIF 或 APNG 解码为多帧动画序列；普通静态图像返回 `Ok(None)`（零额外开销）。
+pub fn decode_animation_frames(
+    bytes: &[u8],
+) -> Result<Option<Vec<DecodedAnimationFrame>>, TextureCacheError> {
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF89a" || &bytes[0..6] == b"GIF87a") {
+        let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes))
+            .map_err(|err| TextureCacheError::DecodeFailed(err.to_string()))?;
+        let raw_frames: Vec<_> = decoder
+            .into_frames()
+            .take(MAX_ANIMATED_FRAMES)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| TextureCacheError::DecodeFailed(err.to_string()))?;
+        if raw_frames.len() <= 1 {
+            return Ok(None);
+        }
+        let mut out = Vec::with_capacity(raw_frames.len());
+        for frame in raw_frames {
+            let (num, den) = frame.delay().numer_denom_ms();
+            let delay_ms = num.checked_div(den).map_or(100, |v| v.max(16));
+            let buf = frame.into_buffer();
+            let (w, h) = buf.dimensions();
+            if w > 0 && h > 0 {
+                out.push(DecodedAnimationFrame {
+                    width: w,
+                    height: h,
+                    delay_ms,
+                    rgba: buf.into_raw(),
+                });
+            }
+        }
+        return Ok((out.len() > 1).then_some(out));
+    }
+
+    // 检查 PNG 是否为多帧 APNG（仅在包含 `acTL` 动画块时启用，静态 PNG 零开销跳过）
+    if bytes.len() > 32
+        && &bytes[0..8] == b"\x89PNG\r\n\x1a\n"
+        && bytes.windows(4).any(|w| w == b"acTL")
+    {
+        let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes))
+            .map_err(|err| TextureCacheError::DecodeFailed(err.to_string()))?;
+        if decoder.is_apng().unwrap_or(false) {
+            let apng = decoder
+                .apng()
+                .map_err(|err| TextureCacheError::DecodeFailed(err.to_string()))?;
+            let raw_frames: Vec<_> = apng
+                .into_frames()
+                .take(MAX_ANIMATED_FRAMES)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| TextureCacheError::DecodeFailed(err.to_string()))?;
+            if raw_frames.len() > 1 {
+                let mut out = Vec::with_capacity(raw_frames.len());
+                for frame in raw_frames {
+                    let (num, den) = frame.delay().numer_denom_ms();
+                    let delay_ms = num.checked_div(den).map_or(66, |v| v.max(16));
+                    let buf = frame.into_buffer();
+                    let (w, h) = buf.dimensions();
+                    if w > 0 && h > 0 {
+                        out.push(DecodedAnimationFrame {
+                            width: w,
+                            height: h,
+                            delay_ms,
+                            rgba: buf.into_raw(),
+                        });
+                    }
+                }
+                return Ok((out.len() > 1).then_some(out));
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+struct AnimatedTrack {
+    frame_slots: Vec<usize>,
+    frame_delays_ms: Vec<u32>,
+    total_duration_ms: u32,
+}
+
 struct CachedTextureSlot {
     uri: String,
     width: u32,
@@ -61,6 +154,7 @@ pub struct GpuTextureCache {
     slots: Vec<Option<CachedTextureSlot>>,
     free_slots: Vec<usize>,
     uri_to_slot: HashMap<String, usize>,
+    animations: HashMap<String, AnimatedTrack>,
 }
 
 impl GpuTextureCache {
@@ -73,7 +167,13 @@ impl GpuTextureCache {
             slots: Vec::with_capacity(32),
             free_slots: Vec::with_capacity(8),
             uri_to_slot: HashMap::with_capacity(32),
+            animations: HashMap::new(),
         }
+    }
+
+    /// 返回当前显存池中是否存在正在循环播放的动态图（GIF / APNG）。
+    pub fn has_animated_textures(&self) -> bool {
+        !self.animations.is_empty()
     }
 
     /// 返回当前已占用的 GPU 纹理估算显存字节数。
@@ -97,9 +197,33 @@ impl GpuTextureCache {
         self.evict_until_within_budget(0);
     }
 
-    /// 检查资源 URI 是否已在显存中缓存。
+    /// 检查资源 URI 是否已在显存中缓存（含静态图与动态图序列）。
     pub fn contains(&self, uri: &str) -> bool {
-        self.uri_to_slot.contains_key(uri)
+        self.uri_to_slot.contains_key(uri) || self.animations.contains_key(uri)
+    }
+
+    /// 按当前播放时间毫秒数获取动态图当前帧槽位；若为普通静态 2D 图像则直接返回静态槽位（零堆分配）。
+    pub fn touch_slot_at(&mut self, uri: &str, elapsed_ms: u64) -> Option<usize> {
+        if let Some(anim) = self.animations.get(uri)
+            && !anim.frame_slots.is_empty()
+        {
+            let total = u64::from(anim.total_duration_ms.max(1));
+            let mut cursor = (elapsed_ms % total) as u32;
+            let mut chosen = anim.frame_slots[0];
+            for (&slot_idx, &delay) in anim.frame_slots.iter().zip(anim.frame_delays_ms.iter()) {
+                chosen = slot_idx;
+                if cursor < delay {
+                    break;
+                }
+                cursor = cursor.saturating_sub(delay);
+            }
+            self.tick = self.tick.wrapping_add(1);
+            if let Some(entry) = self.slots.get_mut(chosen).and_then(Option::as_mut) {
+                entry.last_used_tick = self.tick;
+                return Some(chosen);
+            }
+        }
+        self.touch_slot(uri)
     }
 
     /// 命中缓存时刷新 LRU 时间戳并返回槽位索引（零堆分配）。
@@ -128,7 +252,7 @@ impl GpuTextureCache {
             .map(|entry| (entry.width, entry.height))
     }
 
-    /// 解码 PNG/JPEG/WebP 字节并上传到 GPU 显存池，超限时自动执行 LRU 淘汰。
+    /// 解码静态 PNG/JPEG/WebP 或动态 GIF/APNG 字节并上传到 GPU 显存池，超限时自动执行 LRU 淘汰。
     #[allow(clippy::too_many_arguments)]
     pub fn upload_encoded_image(
         &mut self,
@@ -140,8 +264,40 @@ impl GpuTextureCache {
         uri: &str,
         encoded_bytes: &[u8],
     ) -> Result<usize, TextureCacheError> {
-        if let Some(existing) = self.touch_slot(uri) {
+        if let Some(existing) = self.touch_slot_at(uri, 0) {
             return Ok(existing);
+        }
+        if let Some(frames) = decode_animation_frames(encoded_bytes)? {
+            let mut frame_slots = Vec::with_capacity(frames.len());
+            let mut frame_delays_ms = Vec::with_capacity(frames.len());
+            let mut total_duration_ms = 0u32;
+            for (idx, frame) in frames.into_iter().enumerate() {
+                let frame_uri = format!("{uri}#frame{idx}");
+                let slot = self.upload_rgba(
+                    device,
+                    queue,
+                    stage_bgl,
+                    uniform_buffer,
+                    sampler,
+                    &frame_uri,
+                    frame.width,
+                    frame.height,
+                    &frame.rgba,
+                );
+                frame_slots.push(slot);
+                frame_delays_ms.push(frame.delay_ms);
+                total_duration_ms = total_duration_ms.saturating_add(frame.delay_ms);
+            }
+            let first = frame_slots[0];
+            self.animations.insert(
+                uri.to_owned(),
+                AnimatedTrack {
+                    frame_slots,
+                    frame_delays_ms,
+                    total_duration_ms: total_duration_ms.max(16),
+                },
+            );
+            return Ok(first);
         }
         let decoded = decode_image_to_rgba8(encoded_bytes)?;
         Ok(self.upload_rgba(

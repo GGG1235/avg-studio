@@ -6,6 +6,7 @@
 //! - `typography`：基于 `cosmic-text` 的跨平台一致排版与持久化架式字形图集。
 //! - `pipeline` / `renderer`：单 DrawCall 舞台渲染器与恒等零开销旁路的融合后处理/转场管线。
 
+pub mod mesh3d;
 mod particles;
 mod pipeline;
 pub mod renderer;
@@ -17,6 +18,7 @@ use avg_schema::{
     ParticlePreset, PerformanceSegment, Resolution, SpriteMotionPreset, TransitionKind,
     VisualUiThemeId,
 };
+pub use mesh3d::Mesh3dError;
 pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
 pub use renderer::{
@@ -42,7 +44,7 @@ pub struct ViewportConfig {
     pub vsync_enabled: bool,
 }
 
-/// 当前在场单名角色的立绘布置状态。
+/// 当前在场单名角色的立绘布置状态（默认静态 2D，按需启用 2.5D 深度与呼吸动效）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StagePortrait {
     pub character_id: String,
@@ -51,6 +53,22 @@ pub struct StagePortrait {
     pub y_percent: f32,
     pub scale: f32,
     pub last_motion: Option<SpriteMotionPreset>,
+    /// 2.5D 舞台深度层（`-1.0` 靠近镜头，`0.0` 默认平面，`+1.0` 远离镜头）。
+    #[serde(default)]
+    pub z_depth: f32,
+    /// Live2D 风格柔和呼吸振幅（`0.0` 为纯静态 2D，`0.01..=0.05` 为自然呼吸律动）。
+    #[serde(default)]
+    pub breath_amplitude: f32,
+}
+
+/// 可选的原生 `wgpu` 实时 3D 模型场景配置（默认 `None`，保持纯 2D 零开销）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stage3dScene {
+    pub model_uri: String,
+    pub camera_distance: f32,
+    pub camera_pitch_deg: f32,
+    pub camera_yaw_deg: f32,
+    pub auto_rotate_deg_per_sec: f32,
 }
 
 /// 画面漂浮文字演出实例。
@@ -182,6 +200,12 @@ pub struct StageState {
     pub parallax_layers: Vec<ParallaxLayer>,
     pub mouse_parallax_amplitude: f32,
     pub mouse_norm_offset: [f32; 2],
+    /// 2.5D 透视舞台深度强度（`0.0` = 默认纯 2D 正交；`> 0.0` 开启 Ren'Py 风格 2.5D 深度视差）。
+    #[serde(default)]
+    pub stage_3d_perspective: f32,
+    /// 可选实时 `.glb` / `.gltf` 3D 模型渲染层（默认 `None` = 纯 2D）。
+    #[serde(default)]
+    pub active_3d_scene: Option<Stage3dScene>,
     pub active_transition: Option<(TransitionKind, f32)>,
     pub active_bgm_uri: Option<String>,
     #[serde(default)]
@@ -240,6 +264,8 @@ impl StageState {
             parallax_layers: Vec::new(),
             mouse_parallax_amplitude: 0.0,
             mouse_norm_offset: [0.0, 0.0],
+            stage_3d_perspective: 0.0,
+            active_3d_scene: None,
             active_transition: None,
             active_bgm_uri: None,
             pending_sfx_uri: None,
@@ -276,6 +302,8 @@ impl StageState {
         self.background_uri = None;
         self.parallax_layers.clear();
         self.mouse_parallax_amplitude = 0.0;
+        self.stage_3d_perspective = 0.0;
+        self.active_3d_scene = None;
         self.active_transition = None;
         self.active_bgm_uri = None;
         self.pending_sfx_uri = None;
@@ -327,6 +355,8 @@ impl StageState {
             y_percent,
             scale,
             last_motion: None,
+            z_depth: 0.0,
+            breath_amplitude: 0.0,
         });
     }
 
@@ -461,6 +491,100 @@ mod tests {
         assert!(
             g > 180 && r < 60,
             "expected green textured pixel, got R={r} G={g}"
+        );
+    }
+
+    #[test]
+    fn default_stage_is_pure_2d_and_supports_animated_gif_25d_and_glb_3d() {
+        let mut stage = StageState::new();
+        assert_eq!(stage.stage_3d_perspective, 0.0);
+        assert!(stage.active_3d_scene.is_none());
+
+        let Ok(mut renderer) = StageGpuRenderer::new_headless(96, 96) else {
+            return;
+        };
+
+        // 1. 构造 2 帧动态 GIF（红帧 + 蓝帧），验证动图多帧解码与循环纹理缓存
+        let mut gif_bytes = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut gif_bytes);
+            let f1 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(8, 8, image::Rgba([230, 30, 30, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(50, 1),
+            );
+            let f2 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(8, 8, image::Rgba([30, 30, 230, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(50, 1),
+            );
+            enc.encode_frames([f1, f2]).expect("encode gif frames");
+        }
+        renderer
+            .upload_image_bytes("bg/loop.gif", &gif_bytes)
+            .expect("upload animated gif");
+        assert!(renderer.has_animated_textures());
+
+        // 2. 构造合法最小二进制 .glb（面向镜头的红色三角形），验证原生 wgpu 3D 渲染管线
+        let verts: [[f32; 3]; 3] = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+        let normals: [[f32; 3]; 3] = [[0.0, 0.0, 1.0]; 3];
+        let mut bin = Vec::new();
+        for v in &verts {
+            for f in v {
+                bin.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        for n in &normals {
+            for f in n {
+                bin.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        let json_str = format!(
+            r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":36}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,-1,0],"max":[1,1,0]}},{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}}],"materials":[{{"pbrMetallicRoughness":{{"baseColorFactor":[0.95,0.35,0.40,1.0]}}}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1}},"material":0}}]}}]}}"#,
+            bin.len()
+        );
+        let mut json_bytes = json_str.into_bytes();
+        while json_bytes.len() % 4 != 0 {
+            json_bytes.push(b' ');
+        }
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let total_len = (12 + 8 + json_bytes.len() + 8 + bin.len()) as u32;
+        let mut glb = Vec::with_capacity(total_len as usize);
+        glb.extend_from_slice(b"glTF");
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&total_len.to_le_bytes());
+        glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(&json_bytes);
+        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"BIN\0");
+        glb.extend_from_slice(&bin);
+
+        renderer
+            .upload_gltf_bytes("3d/crystal.glb", &glb)
+            .expect("upload glb mesh");
+        assert!(renderer.has_cached_mesh("3d/crystal.glb"));
+
+        // 3. 同时启用 2.5D 透视 + 动态背景 + 3D 模型渲染，验证中心区域输出高亮 3D 模型像素
+        stage.stage_3d_perspective = 0.5;
+        stage.mouse_norm_offset = [0.1, -0.05];
+        stage.active_3d_scene = Some(Stage3dScene {
+            model_uri: "3d/crystal.glb".to_owned(),
+            camera_distance: 2.6,
+            camera_pitch_deg: 0.0,
+            camera_yaw_deg: 0.0,
+            auto_rotate_deg_per_sec: 0.0,
+        });
+        let rgba = renderer.render_headless_rgba(&stage);
+        let center_offset = ((48 * 96) + 48) * 4;
+        assert!(
+            rgba[center_offset] > 120,
+            "expected lit 3D triangle at center, got RGBA={:?}",
+            &rgba[center_offset..center_offset + 4]
         );
     }
 }

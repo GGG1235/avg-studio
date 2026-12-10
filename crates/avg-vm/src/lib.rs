@@ -611,9 +611,27 @@ impl StoryVm {
                 ..
             } => {
                 self.stage.background_scene_id = Some(scene_id.clone());
-                self.stage.background_uri = Some(background_uri.clone());
+                let lower_uri = background_uri.to_ascii_lowercase();
+                if lower_uri.ends_with(".glb") || lower_uri.ends_with(".gltf") {
+                    self.stage.background_uri = None;
+                    self.stage.active_3d_scene = Some(avg_stage::Stage3dScene {
+                        model_uri: background_uri.clone(),
+                        camera_distance: 3.4,
+                        camera_pitch_deg: 10.0,
+                        camera_yaw_deg: 0.0,
+                        auto_rotate_deg_per_sec: 16.0,
+                    });
+                } else {
+                    self.stage.active_3d_scene = None;
+                    self.stage.background_uri = Some(background_uri.clone());
+                }
                 self.stage.parallax_layers = parallax_layers.clone();
                 self.stage.mouse_parallax_amplitude = *mouse_parallax_amplitude;
+                self.stage.stage_3d_perspective = if *mouse_parallax_amplitude > 0.0 {
+                    (*mouse_parallax_amplitude / 24.0).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 self.stage.active_transition = if *transition_ms > 0 {
                     Some((*transition, 1.0))
                 } else {
@@ -625,6 +643,8 @@ impl StoryVm {
                 if self.stage.background_scene_id.as_deref() == Some(scene_id.as_str()) {
                     self.stage.background_scene_id = None;
                     self.stage.background_uri = None;
+                    self.stage.active_3d_scene = None;
+                    self.stage.stage_3d_perspective = 0.0;
                     self.stage.parallax_layers.clear();
                 }
                 None

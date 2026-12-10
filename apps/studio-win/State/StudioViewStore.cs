@@ -1177,33 +1177,38 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         foreach (string file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
         {
             string ext = Path.GetExtension(file).ToLowerInvariant();
-            if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".wav" or ".ogg"))
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".glb" or ".gltf" or ".wav" or ".ogg"))
             {
                 continue;
             }
             string rel = Path.GetRelativePath(projectDir, file).Replace('\\', '/');
             string fileName = Path.GetFileName(file);
             bool isAudio = ext is ".wav" or ".ogg";
+            bool is3d = ext is ".glb" or ".gltf";
             string kind = isAudio
                 ? "audio"
-                : rel.Contains("/characters/", StringComparison.OrdinalIgnoreCase)
+                : !is3d && rel.Contains("/characters/", StringComparison.OrdinalIgnoreCase)
                     ? "character"
                     : "bg";
-            string badge = kind switch
-            {
-                "bg" => "CG",
-                "character" => "SPRITE",
-                _ => fileName.StartsWith("bgm", StringComparison.OrdinalIgnoreCase)
-                    ? "BGM"
-                    : fileName.StartsWith("voice", StringComparison.OrdinalIgnoreCase)
-                        ? "VOICE"
-                        : "SFX",
-            };
+            string badge = is3d
+                ? "3D"
+                : ext == ".gif"
+                    ? "ANIM"
+                    : kind switch
+                    {
+                        "bg" => "CG",
+                        "character" => "SPRITE",
+                        _ => fileName.StartsWith("bgm", StringComparison.OrdinalIgnoreCase)
+                            ? "BGM"
+                            : fileName.StartsWith("voice", StringComparison.OrdinalIgnoreCase)
+                                ? "VOICE"
+                                : "SFX",
+                    };
             long len = new FileInfo(file).Length;
             string sizeLabel = len >= 1024 ? $"{len / 1024.0:F1} KB" : $"{len} B";
 
             ImageSource? thumb = null;
-            if (!isAudio)
+            if (!isAudio && !is3d)
             {
                 try
                 {

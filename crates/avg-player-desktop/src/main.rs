@@ -803,6 +803,14 @@ impl DesktopPlayerApp {
                 &layer.image_uri,
             );
         }
+        if let Some(scene3d) = &stage.active_3d_scene {
+            ensure_mesh_loaded(
+                gpu,
+                &self.media,
+                &mut self.failed_media_uris,
+                &scene3d.model_uri,
+            );
+        }
         for portrait in &stage.portraits {
             ensure_texture_loaded(
                 gpu,
@@ -995,6 +1003,24 @@ fn ensure_texture_loaded(
     }
 }
 
+fn ensure_mesh_loaded(
+    gpu: &mut StageGpuRenderer,
+    media: &MediaSource,
+    failed: &mut HashSet<String>,
+    uri: &str,
+) {
+    if uri.is_empty() || gpu.has_cached_mesh(uri) || failed.contains(uri) {
+        return;
+    }
+    let Some(bytes) = media.read_asset(uri) else {
+        failed.insert(uri.to_owned());
+        return;
+    };
+    if gpu.upload_gltf_bytes(uri, &bytes).is_err() {
+        failed.insert(uri.to_owned());
+    }
+}
+
 impl ApplicationHandler for DesktopPlayerApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -1100,13 +1126,43 @@ impl ApplicationHandler for DesktopPlayerApp {
                 if let Some(gpu) = &mut self.renderer {
                     let _ = gpu.render_surface_frame(self.vm.stage());
                 }
-                if self.vm.stage().active_particles.is_some() && !self.paused {
+                let needs_continuous_anim = !self.paused
+                    && (self.vm.stage().active_particles.is_some()
+                        || self.vm.stage().active_3d_scene.is_some()
+                        || self
+                            .vm
+                            .stage()
+                            .portraits
+                            .iter()
+                            .any(|p| p.breath_amplitude > 0.0)
+                        || self
+                            .renderer
+                            .as_ref()
+                            .is_some_and(StageGpuRenderer::has_animated_textures));
+                if needs_continuous_anim {
                     self.request_redraw();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = [position.x as f32, position.y as f32];
                 let mut dirty = false;
+
+                if let Some(win) = &self.window {
+                    let sz = win.inner_size();
+                    if sz.width > 0 && sz.height > 0 {
+                        let nx =
+                            ((self.cursor_pos[0] / (sz.width as f32)) * 2.0 - 1.0).clamp(-1.0, 1.0);
+                        let ny = ((self.cursor_pos[1] / (sz.height as f32)) * 2.0 - 1.0)
+                            .clamp(-1.0, 1.0);
+                        self.vm.stage_mut().mouse_norm_offset = [nx, ny];
+                        if self.vm.stage().stage_3d_perspective > 0.0
+                            || self.vm.stage().mouse_parallax_amplitude > 0.0
+                            || self.vm.stage().active_3d_scene.is_some()
+                        {
+                            dirty = true;
+                        }
+                    }
+                }
 
                 if self.settings_open {
                     let hovered =
