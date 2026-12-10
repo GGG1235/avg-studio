@@ -1,0 +1,1129 @@
+{
+  "id": "echoes-of-clocktower",
+  "name": "钟楼回响 / Echoes of the Clocktower",
+  "resolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "active_theme": "modern-minimal",
+  "ui_skin": {
+    "accent_hex": "#F59E0B",
+    "dialogue_bg_hex": "#111827",
+    "text_hex": "#F9FAFB",
+    "dialogue_opacity": 0.88,
+    "corner_radius_px": 14.0,
+    "show_hud_toolbar": true
+  },
+  "steam": {
+    "enabled": true,
+    "app_id": 480,
+    "cloud_saves": true,
+    "overlay_auto_pause": true,
+    "screenshots": true
+  },
+  "initial_variables": {
+    "trust_erin": 1,
+    "clues_count": 0,
+    "has_key": false,
+    "has_blueprint": false,
+    "all_clues_ready": false,
+    "true_route_unlocked": false
+  },
+  "system_bindings": {},
+  "action_bindings": {},
+  "script_translations": {
+    "en-US": {
+      "blk_ft_prologue": "Act I · Sunset at the Clocktower Courtyard",
+      "blk_dlg_e_01": "Noah! Look at the clocktower hands—they stopped right at 5:47 again.",
+      "blk_dlg_n_01": "It is not just the hands, Erin. The resonance bell has been silent for three days.",
+      "blk_branch_entry#opt0": "Enter through the brass arcade gate (Search for the Master Key)",
+      "blk_branch_entry#opt1": "Climb the spiral stone stairs (Look for the Watchmaker Blueprint)",
+      "blk_branch_core#opt0": "Perform standard gear calibration (Normal Route)",
+      "blk_branch_core#opt1": "Rewrite the harmonic spectrum using the Blueprint (Hidden Route)",
+      "blk_branch_core#opt2": "Awaken the Resonance Core with all clues (True End)",
+      "blk_ft_true_end": "TRUE END · Chime Under the Aurora"
+    },
+    "ja-JP": {
+      "blk_ft_prologue": "第一幕 · 夕暮れの時計塔中庭",
+      "blk_dlg_e_01": "ノア！時計塔の針を見て——また 5 時 47 分で止まってるよ。",
+      "blk_dlg_n_01": "針だけじゃない、エリン。共鳴の大鐘も三日前から鳴らなくなっているんだ。",
+      "blk_branch_entry#opt0": "正面の真鍮アーチから入る（マスターキーを探索）",
+      "blk_branch_entry#opt1": "螺旋の石段を登る（時計技師の設計図を探す）",
+      "blk_branch_core#opt0": "通常の歯車調整を実行する（ノーマルルート）",
+      "blk_branch_core#opt1": "設計図をもとに逆位相共鳴を書き換える（隠しルート）",
+      "blk_branch_core#opt2": "すべての手がかりで共鳴コアを覚醒させる（トゥルーエンド）",
+      "blk_ft_true_end": "TRUE END · オーロラに響く鐘の音"
+    },
+    "de-DE": {
+      "blk_ft_prologue": "Akt I · Abenddämmerung im Uhrturm-Innenhof",
+      "blk_dlg_e_01": "Noah! Sieh dir die Zeiger des Uhrturms an – sie stehen schon wieder genau bei 5:47.",
+      "blk_dlg_n_01": "Nicht nur die Zeiger, Erin. Auch die Resonanzglocke schweigt seit drei Tagen.",
+      "blk_branch_entry#opt0": "Durch das Messing-Portal eintreten (Nach dem Hauptschlüssel suchen)",
+      "blk_branch_entry#opt1": "Die steinerne Wendeltreppe hinaufsteigen (Bauplan suchen)",
+      "blk_branch_core#opt0": "Standard-Zahnradkalibrierung starten (Normale Route)",
+      "blk_branch_core#opt1": "Resonanzspektrum mit dem Bauplan umschreiben (Geheime Route)",
+      "blk_branch_core#opt2": "Resonanzkern mit allen Hinweisen erwecken (True End)",
+      "blk_ft_true_end": "TRUE END · Glockenschlag unter dem Polarlicht"
+    }
+  },
+  "chapters": [
+    {
+      "id": "ch_01_clocktower",
+      "name": "钟楼回响",
+      "fragments": [
+        {
+          "id": "frag_main",
+          "name": "main",
+          "blocks": [
+            {
+              "type": "comment",
+              "id": "blk_cmt_01",
+              "note": "5分钟+ 长流程全功能测试：3场景+2.5D视差+GIF+双3D模型+3角色+4种对话框样式+条件选项+跨周目变量+3结局"
+            },
+            {
+              "type": "scene",
+              "id": "blk_sc_courtyard",
+              "scene_id": "courtyard_dusk",
+              "background_uri": "assets/bg/academy_courtyard_dusk.png",
+              "transition": {
+                "mode": "dissolve"
+              },
+              "transition_ms": 700,
+              "mouse_parallax_amplitude": 18.0,
+              "auto_add_to_gallery": true,
+              "parallax_layers": [
+                {
+                  "layer_id": "rays",
+                  "image_uri": "assets/bg/dust_rays_parallax.png",
+                  "parallax_factor": 0.85,
+                  "z_order": 1
+                }
+              ]
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_court",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_courtyard.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_bell_01",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_bell.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "particle",
+              "id": "blk_pt_dust",
+              "enabled": true,
+              "preset": "dust_motes",
+              "intensity": 0.6
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_prologue",
+              "text": "第一幕 · 黄昏的旧钟楼庭院",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "portraitStyleRule",
+              "id": "blk_rule_focus",
+              "highlight_active_speaker": true,
+              "inactive_dim_factor": 0.62
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_01",
+              "text": "秋末的夕阳把学院石板路染成琥珀色。那座矗立百年的大钟楼，此刻却异常安静。"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_02",
+              "text": "风穿过爬满常春藤的拱廊，带来一阵若有似无的金属嗡鸣，仿佛有什么齿轮仍在暗处缓慢咬合。"
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_erin_1",
+              "character_id": "erin",
+              "portrait_uri": "assets/characters/erin_calm.png",
+              "anchor": "middle_left",
+              "x_percent": 28.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_noah_1",
+              "character_id": "noah",
+              "portrait_uri": "assets/characters/noah_calm.png",
+              "anchor": "middle_right",
+              "x_percent": 72.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_01",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "诺亚！你看钟楼顶端的指针——又停在 5 点 47 分了。",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "animateSprite",
+              "id": "blk_an_noah_1",
+              "character_id": "noah",
+              "preset": "nod",
+              "duration_ms": 420
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_01",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "不只是指针，艾琳。学院的共鸣大钟已经整整三天没有敲响过了。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_02",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "明明昨天我才把发条盒上满弦啊……难道问题出在核心齿轮室内部？",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_02",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "档案室的记录里提到过，每当星象与潮汐重合，旧钟楼就会出现「时隙停摆」。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_02b",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "「时隙停摆」？听起来像古老的修表师传说……但手里的怀表确实也在同一秒停住了。",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_02b",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "不止是你的怀表，图书馆的沙漏、天文台的星轨仪，全都卡在了同一个瞬间。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "camera",
+              "id": "blk_cam_01",
+              "offset_x": 0.0,
+              "offset_y": 0.0,
+              "zoom": 1.07,
+              "filters": {
+                "vignette": 0.25,
+                "bloom": 0.2,
+                "saturation": 1.1,
+                "temperature": 0.14,
+                "film_grain": 0.0,
+                "sepia": 0.0
+              },
+              "easing": "ease_in_out",
+              "duration_ms": 550
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_03",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "既然如此，我们趁天黑前进去查个水落石出！修表师可不能对停走的钟坐视不管。",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "resetCamera",
+              "id": "blk_rcam_01",
+              "duration_ms": 400
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_03",
+              "text": "通往钟楼内部有两条路：正面是被黄铜锁扣半掩的拱廊大门，侧面则是长满青苔的螺旋石梯。"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_04",
+              "text": "选择不同的入口，或许会发现截然不同的线索与机关。"
+            },
+            {
+              "type": "branch",
+              "id": "blk_branch_entry",
+              "options": [
+                {
+                  "label": "从正面黄铜拱廊进入（寻找遗落的黄铜钥匙）",
+                  "target_fragment_id": "frag_arcade_corridor"
+                },
+                {
+                  "label": "绕行侧面螺旋石梯（搜寻前任技师的手稿蓝图）",
+                  "target_fragment_id": "frag_spiral_stairs"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frag_arcade_corridor",
+          "name": "route_arcade",
+          "blocks": [
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_st_comic",
+              "style": "comic_bubble"
+            },
+            {
+              "type": "setVar",
+              "id": "blk_sv_key",
+              "variable_key": "has_key",
+              "value": true,
+              "persistent_global": false
+            },
+            {
+              "type": "setVar",
+              "id": "blk_sv_ready1",
+              "variable_key": "all_clues_ready",
+              "value": true,
+              "persistent_global": false
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_gear1",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_gear_click.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_arc1",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "嘿咻——门缝底下好像卡着什么东西！",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "animateSprite",
+              "id": "blk_an_erin_jump",
+              "character_id": "erin",
+              "preset": "jump",
+              "duration_ms": 420
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_erin_happy1",
+              "character_id": "erin",
+              "portrait_uri": "assets/characters/erin_happy.png",
+              "anchor": "middle_left",
+              "x_percent": 28.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_arc2",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "找到了！是一把刻着星象纹章的黄铜主钥匙！",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_arc1",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "干得好。钥匙柄上的编号正好对应核心齿轮室的校准锁。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_st_adv_back1",
+              "style": "bottom_adv"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_arc1",
+              "text": "两人推开沉重的拱门，齿轮咬合的低沉回响顿时扑面而来。"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_arc2",
+              "text": "走廊两侧挂满了历代钟楼技师的肖像画，画框边缘残留着淡淡的机油与松香气息。"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_arc2",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "小心脚下，这里的每一级阶梯都连着摆轮的配重链。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_arc3",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "嗯！我听到里面还有微弱的共鸣声——好像有人比我们先一步进去了？",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_arc3",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "保持警惕，我们去大厅中央看看。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "callFragment",
+              "id": "blk_call_hall_1",
+              "target_fragment_id": "frag_gear_hall"
+            }
+          ]
+        },
+        {
+          "id": "frag_spiral_stairs",
+          "name": "route_stairs",
+          "blocks": [
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_st_note",
+              "style": "handwritten_note"
+            },
+            {
+              "type": "setVar",
+              "id": "blk_sv_bp",
+              "variable_key": "has_blueprint",
+              "value": true,
+              "persistent_global": true
+            },
+            {
+              "type": "setVar",
+              "id": "blk_sv_ready2",
+              "variable_key": "all_clues_ready",
+              "value": true,
+              "persistent_global": false
+            },
+            {
+              "type": "camera",
+              "id": "blk_cam_sepia",
+              "offset_x": 0.0,
+              "offset_y": 0.0,
+              "zoom": 1.04,
+              "filters": {
+                "vignette": 0.3,
+                "bloom": 0.0,
+                "saturation": 0.85,
+                "temperature": -0.05,
+                "film_grain": 0.12,
+                "sepia": 0.35
+              },
+              "easing": "ease_in_out",
+              "duration_ms": 550
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_st1",
+              "text": "石梯拐角的木匣里静静躺着一卷泛黄的羊皮纸手稿，上面用红墨水圈出了逆向共振公式。"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_st2",
+              "text": "「致后来者：若 5:47 的指针再度凝固，切勿强行上弦，须以天体浑仪重校相位。」"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_st3",
+              "text": "手稿背面还画着三环嵌套的星象坐标，每一条刻线都指向同一颗星辰。"
+            },
+            {
+              "type": "resetCamera",
+              "id": "blk_rcam_st",
+              "duration_ms": 400
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_st_adv_back2",
+              "style": "bottom_adv"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_st1",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "这份蓝图太珍贵了——上面写着核心晶体的逆向调频参数！",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_st1",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "有了它，我们说不定能解开百年前钟楼停摆的真正原因。",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_st2",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "不过石梯上方的风好冷啊……前面好像就是大厅侧门了。",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_st2",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "走吧，前面的小门直接通向中央齿轮大厅。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "callFragment",
+              "id": "blk_call_hall_2",
+              "target_fragment_id": "frag_gear_hall"
+            }
+          ]
+        },
+        {
+          "id": "frag_gear_hall",
+          "name": "gear_hall",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_sc_hall",
+              "scene_id": "gear_room",
+              "background_uri": "assets/bg/clocktower_gear_room.png",
+              "transition": {
+                "mode": "page_curl"
+              },
+              "transition_ms": 750,
+              "mouse_parallax_amplitude": 14.0,
+              "auto_add_to_gallery": true
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_mystery",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_gear_mystery.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "particle",
+              "id": "blk_pt_fireflies",
+              "enabled": true,
+              "preset": "fireflies",
+              "intensity": 0.65
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_hall",
+              "text": "第二幕 · 黄铜齿轮与玫瑰花窗大厅",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_h1",
+              "text": "穿过狭长通道，一座挑高数十米的宏伟齿轮大厅展现在两人眼前。"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_h2",
+              "text": "彩绘玫瑰窗投下斑斓光柱，成百上千枚黄铜齿轮在半空中交错悬停，如同凝固的星系。"
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_sylvie_1",
+              "character_id": "sylvie",
+              "portrait_uri": "assets/characters/sylvie_calm.png",
+              "anchor": "center",
+              "x_percent": 50.0,
+              "y_percent": 56.0,
+              "scale": 1.02
+            },
+            {
+              "type": "removeCharacter",
+              "id": "blk_rm_noah_tmp",
+              "character_id": "noah",
+              "fade_ms": 200
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_01",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "……比预想中来得更早呢，学院的见习修表师与调查员。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "animateSprite",
+              "id": "blk_an_erin_shiver",
+              "character_id": "erin",
+              "preset": "shiver",
+              "duration_ms": 420
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_h1",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "你是……传闻中只在夜晚现身的钟楼守夜人？",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_02",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "我叫希尔薇。大钟之所以停在 5:47，是因为「天体浑仪」的第三环发生了时间错位。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_02b",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "三年前的那个黄昏，有人为了留住某段即将消逝的记忆，强行锁死了共振频率。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_h2",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "留住记忆……？难怪整座学院的时钟都会卡在同一个瞬间！",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_03",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "请看中央石台上的实时投影——那是维系整座学院时间流速的微型星象仪。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "callFragment",
+              "id": "blk_call_astrolabe",
+              "target_fragment_id": "frag_sub_astrolabe_3d"
+            },
+            {
+              "type": "scene",
+              "id": "blk_sc_pendulum_gif",
+              "scene_id": "pendulum_gif",
+              "background_uri": "assets/bg/pendulum_clock.gif",
+              "transition": {
+                "mode": "wipe_left"
+              },
+              "transition_ms": 550,
+              "mouse_parallax_amplitude": 0.0,
+              "auto_add_to_gallery": false
+            },
+            {
+              "type": "curtain",
+              "id": "blk_curt_on",
+              "closed": true,
+              "mode": "cinematic_letterbox",
+              "color_hex": "#070910",
+              "duration_ms": 400
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_st_cine",
+              "style": "cinematic_centered"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_h3",
+              "text": "巨大的金色钟摆在黑暗深处缓缓恢复了微弱的摆动，滴答声在耳畔回荡。"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_h4",
+              "text": "每一次摆动都像是心跳，提醒着众人留给今晚的时间已经不多。"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_04",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "现在摆在你们面前的有三条校准方案——不同的选择，将决定钟楼迎来的未来。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "curtain",
+              "id": "blk_curt_off",
+              "closed": false,
+              "mode": "cinematic_letterbox",
+              "color_hex": "#070910",
+              "duration_ms": 400
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_st_adv_3",
+              "style": "bottom_adv"
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_noah_back",
+              "character_id": "noah",
+              "portrait_uri": "assets/characters/noah_calm.png",
+              "anchor": "middle_right",
+              "x_percent": 74.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_h1",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "艾琳，你拿主意吧。无论选哪条路，我都会帮你稳定输出功率。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "branch",
+              "id": "blk_branch_core",
+              "options": [
+                {
+                  "label": "执行常规齿轮组校准（稳妥恢复计时）",
+                  "target_fragment_id": "frag_route_standard"
+                },
+                {
+                  "label": "结合手稿蓝图改写逆向共振频谱（需蓝图解锁）",
+                  "target_fragment_id": "frag_route_secret",
+                  "visible_if_flag": "has_blueprint"
+                },
+                {
+                  "label": "集齐线索唤醒 3D 共振核心（真结局路线）",
+                  "target_fragment_id": "frag_route_true",
+                  "required_flag": "all_clues_ready"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frag_sub_astrolabe_3d",
+          "name": "sub_astrolabe_3d",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_sc_3d_astro",
+              "scene_id": "astrolabe_3d",
+              "background_uri": "assets/3d/astrolabe_ring.glb",
+              "transition": {
+                "mode": "iris_circle"
+              },
+              "transition_ms": 500,
+              "mouse_parallax_amplitude": 16.0,
+              "auto_add_to_gallery": false
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_rewind",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_time_rewind.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "particle",
+              "id": "blk_pt_astro",
+              "enabled": true,
+              "preset": "sakura",
+              "intensity": 0.55
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_astro",
+              "text": "核心检视 · 3D 天体浑仪",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_3d_1",
+              "text": "三层黄铜与青晶环在空间中交错旋转，最内层的星环正闪烁着微弱的失谐信号。"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_3d_1b",
+              "text": "（试着移动鼠标观察 3D 浑仪的视差角度——确认误差后点击继续扫描。）"
+            },
+            {
+              "type": "performanceSegment",
+              "id": "blk_perf_astro",
+              "name": "astrolabe_scan",
+              "duration_ms": 350,
+              "keyframes": [
+                {
+                  "offset_ms": 0,
+                  "action": {
+                    "type": "sound",
+                    "id": "blk_kf_click",
+                    "channel": "se",
+                    "audio_uri": "assets/audio/sfx_gear_click.wav",
+                    "loop_playback": false
+                  }
+                }
+              ]
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_3d_2",
+              "text": "扫描完成！时间锚点的偏移量已被精确记录下来。"
+            },
+            {
+              "type": "scene",
+              "id": "blk_sc_hall_ret",
+              "scene_id": "gear_room",
+              "background_uri": "assets/bg/clocktower_gear_room.png",
+              "transition": {
+                "mode": "dissolve"
+              },
+              "transition_ms": 450,
+              "mouse_parallax_amplitude": 14.0,
+              "auto_add_to_gallery": false
+            }
+          ]
+        },
+        {
+          "id": "frag_route_standard",
+          "name": "ending_standard",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_sc_std_end",
+              "scene_id": "courtyard_dusk",
+              "background_uri": "assets/bg/academy_courtyard_dusk.png",
+              "transition": {
+                "mode": "dissolve"
+              },
+              "transition_ms": 600,
+              "mouse_parallax_amplitude": 0.0,
+              "auto_add_to_gallery": false
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_std",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_courtyard.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_erin_std",
+              "character_id": "erin",
+              "portrait_uri": "assets/characters/erin_calm.png",
+              "anchor": "center",
+              "x_percent": 50.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_std1",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "虽然没能彻底解开蓝图里的秘密，但大钟至少重新开始走动了。",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_std1",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "嗯，剩下的谜题就留到下次月食再一起调查吧。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_std_end",
+              "text": "NORMAL END · 黄昏的余韵",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_std_end",
+              "text": "五点四十八分的指针缓缓越过刻度，学院恢复了往日的宁静。"
+            },
+            {
+              "type": "stopSound",
+              "id": "blk_stop_std",
+              "channel": "bgm",
+              "fade_out_ms": 600
+            },
+            {
+              "type": "returnToEntry",
+              "id": "blk_ret_std"
+            }
+          ]
+        },
+        {
+          "id": "frag_route_secret",
+          "name": "ending_secret",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_sc_sec_end",
+              "scene_id": "aurora_deck_sec",
+              "background_uri": "assets/bg/bell_deck_aurora.png",
+              "transition": {
+                "mode": "page_curl"
+              },
+              "transition_ms": 700,
+              "mouse_parallax_amplitude": 18.0,
+              "auto_add_to_gallery": true
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_sec",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_aurora_finale.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "particle",
+              "id": "blk_pt_sec",
+              "enabled": true,
+              "preset": "snow",
+              "intensity": 0.5
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_sylvie_sec",
+              "character_id": "sylvie",
+              "portrait_uri": "assets/characters/sylvie_calm.png",
+              "anchor": "center",
+              "x_percent": 50.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_sec1",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "竟然真的读懂了前任技师的逆向公式……你们比我想象的更有天赋。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_sec1",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "原来这台钟楼不是用来计时的，而是用来保存大家重要回忆的容器！",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_sec2",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "既然你们找到了它，今后就由你们继续守护这份时间吧。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_sec_end",
+              "text": "SECRET END · 逆转的发条记忆",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_sec_end",
+              "text": "在漫天星雪中，希尔薇向两人露出了释然的微笑。"
+            },
+            {
+              "type": "stopSound",
+              "id": "blk_stop_sec",
+              "channel": "bgm",
+              "fade_out_ms": 600
+            },
+            {
+              "type": "returnToEntry",
+              "id": "blk_ret_sec"
+            }
+          ]
+        },
+        {
+          "id": "frag_route_true",
+          "name": "ending_true",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_sc_3d_core",
+              "scene_id": "resonance_core_3d",
+              "background_uri": "assets/3d/resonance_core.glb",
+              "transition": {
+                "mode": "iris_circle"
+              },
+              "transition_ms": 550,
+              "mouse_parallax_amplitude": 18.0,
+              "auto_add_to_gallery": false
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_true",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_aurora_finale.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_bell_true",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_bell.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "particle",
+              "id": "blk_pt_true_fire",
+              "enabled": true,
+              "preset": "fireflies",
+              "intensity": 0.8
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_core_wake",
+              "text": "共振核心 · 完全觉醒",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_true_1",
+              "text": "双层水晶与金色光环在空中全速共鸣，失落的三年时间化作温暖光流涌向钟楼顶端！"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_true_2",
+              "text": "所有齿轮的咬合声汇成一首宏伟的协奏曲，沉睡的青铜大钟即将鸣响。"
+            },
+            {
+              "type": "scene",
+              "id": "blk_sc_aurora_true",
+              "scene_id": "aurora_deck",
+              "background_uri": "assets/bg/bell_deck_aurora.png",
+              "transition": {
+                "mode": "dissolve"
+              },
+              "transition_ms": 750,
+              "mouse_parallax_amplitude": 20.0,
+              "auto_add_to_gallery": true
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_erin_tr",
+              "character_id": "erin",
+              "portrait_uri": "assets/characters/erin_happy.png",
+              "anchor": "middle_left",
+              "x_percent": 26.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_sylvie_tr",
+              "character_id": "sylvie",
+              "portrait_uri": "assets/characters/sylvie_calm.png",
+              "anchor": "center",
+              "x_percent": 50.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ch_noah_tr",
+              "character_id": "noah",
+              "portrait_uri": "assets/characters/noah_calm.png",
+              "anchor": "middle_right",
+              "x_percent": 74.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_e_tr1",
+              "speaker": "erin",
+              "portrait_id": "erin",
+              "text": "快抬头看！是极光——钟楼把整片夜空都点亮了！",
+              "voice_uri": "assets/audio/voice_erin.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_n_tr1",
+              "speaker": "noah",
+              "portrait_id": "noah",
+              "text": "所有的指针、齿轮与星象全都严丝合缝地对齐了。",
+              "voice_uri": "assets/audio/voice_noah.wav"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_s_tr1",
+              "speaker": "sylvie",
+              "portrait_id": "sylvie",
+              "text": "谢谢你们，艾琳、诺亚。今夜的钟声，将会传遍整座城市。",
+              "voice_uri": "assets/audio/voice_sylvie.wav"
+            },
+            {
+              "type": "setVar",
+              "id": "blk_sv_true_global",
+              "variable_key": "true_route_unlocked",
+              "value": true,
+              "persistent_global": true
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_true_end",
+              "text": "TRUE END · 极光下的白夜钟声",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_st_nvl_end",
+              "style": "full_screen_nvl"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_true_end",
+              "text": "宏亮而温柔的钟声穿过极光与夜风，回荡在学院的每一个角落。跨越百年的时隙终于合拢，而属于三人的新故事，才刚刚从这一刻重新开始计时。"
+            },
+            {
+              "type": "stopSound",
+              "id": "blk_stop_true",
+              "channel": "bgm",
+              "fade_out_ms": 700
+            },
+            {
+              "type": "returnToEntry",
+              "id": "blk_ret_true"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -281,3 +281,68 @@ fn white_night_lighthouse_covers_2d_gif_25d_3d_and_multilingual_script() {
         assert_eq!(rgba.len(), 320 * 180 * 4);
     }
 }
+
+#[test]
+fn echoes_of_clocktower_5min_full_feature_demo_works() {
+    let demo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("locate workspace root")
+        .join("examples")
+        .join("echoes-of-clocktower");
+    let raw_json = fs::read_to_string(demo_dir.join("project.json"))
+        .expect("read echoes-of-clocktower project.json");
+    let project = parse_project_json(&raw_json).expect("valid 5min demo project");
+    let audit = audit_project_performance(&project, Some(&demo_dir));
+    assert!(audit.within_vram_sla);
+    assert!(
+        audit.missing_assets.is_empty(),
+        "missing clocktower assets: {:?}",
+        audit.missing_assets
+    );
+
+    let shared = Arc::new(project);
+    let mut vm = StoryVm::new(Arc::clone(&shared));
+    // 1. 走完序章直至第一个入口分支
+    loop {
+        match vm.step() {
+            avg_vm::VmStepOutcome::WaitingForChoice { .. } => break,
+            avg_vm::VmStepOutcome::WaitingForAdvance { .. } => {}
+            other => panic!("unexpected outcome in prologue: {other:?}"),
+        }
+    }
+    assert_eq!(vm.stage().active_choices.len(), 2);
+
+    // 2. 选螺旋石梯路线（HandwrittenNote + 蓝图全局标志），推进至核心分支
+    let _ = vm.choose_branch(1).expect("choose spiral stairs");
+    loop {
+        match vm.step() {
+            avg_vm::VmStepOutcome::WaitingForChoice { .. } => break,
+            avg_vm::VmStepOutcome::PlayingPerformance { .. } => {
+                let _ = vm.tick_performance(400);
+            }
+            avg_vm::VmStepOutcome::WaitingForAdvance { .. } => {}
+            other => panic!("unexpected outcome in midgame: {other:?}"),
+        }
+    }
+    // 因拿到了蓝图且集齐线索，3 个核心选项应全部可见且可用
+    assert_eq!(vm.stage().active_choices.len(), 3);
+    assert!(vm.stage().active_choices.iter().all(|c| c.enabled));
+
+    // 3. 选择真结局路线（3D 共振核心 + 极光三主角同框 + NVL 结语 + ReturnToEntry）
+    let _ = vm.choose_branch(2).expect("choose true route");
+    assert_eq!(
+        vm.stage()
+            .active_3d_scene
+            .as_ref()
+            .map(|s| s.model_uri.as_str()),
+        Some("assets/3d/resonance_core.glb")
+    );
+    loop {
+        match vm.step() {
+            avg_vm::VmStepOutcome::ReturnedToTitle => break,
+            avg_vm::VmStepOutcome::WaitingForAdvance { .. } => {}
+            other => panic!("unexpected outcome in true ending: {other:?}"),
+        }
+    }
+}
