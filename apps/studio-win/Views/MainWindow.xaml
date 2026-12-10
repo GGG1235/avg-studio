@@ -227,26 +227,36 @@
             </StackPanel>
           </DockPanel>
 
-          <!-- 多片段切换胶囊条（支持在 main 与各分支子片段间一键跳转） -->
-          <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Fragments}" Margin="0,0,0,8">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <WrapPanel />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Button Content="{Binding Name}"
-                        Tag="{Binding FragmentId}"
-                        Style="{StaticResource PillButtonStyle}"
-                        BorderBrush="{Binding BorderHex}"
-                        Click="OnSelectFragmentClick"
-                        Padding="9,3"
-                        FontSize="11.5"
-                        Margin="0,0,5,4" />
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+          <!-- 多片段切换胶囊条（支持在 main 与各分支子片段间一键跳转与零代码新建片段） -->
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Button DockPanel.Dock="Right"
+                    Content="{Binding [blocks.new_fragment]}"
+                    Style="{StaticResource PillButtonStyle}"
+                    Click="OnCreateFragmentClick"
+                    Padding="9,3"
+                    FontSize="11.5"
+                    Margin="6,0,0,4"
+                    VerticalAlignment="Top" />
+            <ItemsControl ItemsSource="{Binding Fragments}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Content="{Binding Name}"
+                          Tag="{Binding FragmentId}"
+                          Style="{StaticResource PillButtonStyle}"
+                          BorderBrush="{Binding BorderHex}"
+                          Click="OnSelectFragmentClick"
+                          Padding="9,3"
+                          FontSize="11.5"
+                          Margin="0,0,5,4" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </DockPanel>
 
           <!-- 实时剧本关键词过滤框 -->
           <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
@@ -471,6 +481,61 @@
                             IsEnabled="{Binding HasSelectedBlock}"
                             Click="OnApplyInspectorClick"
                             Padding="10,7" />
+
+                    <!-- 选中分支积木时展开的零代码选项编辑器 -->
+                    <Border Visibility="{Binding BranchEditorVisibility}"
+                            Background="#0CFFFFFF"
+                            BorderBrush="#1AFFFFFF"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="8"
+                            Margin="0,10,0,0">
+                      <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                          <Button DockPanel.Dock="Right"
+                                  Content="{Binding [inspector.branch.add_option]}"
+                                  Style="{StaticResource PillButtonStyle}"
+                                  Padding="8,2"
+                                  FontSize="10.5"
+                                  Click="OnAddBranchOptionClick" />
+                          <TextBlock Text="{Binding [inspector.branch.title]}"
+                                     Foreground="{StaticResource TextSecondaryBrush}"
+                                     FontSize="11"
+                                     VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding EditableBranchOptions}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                  <ColumnDefinition Width="1.2*" />
+                                  <ColumnDefinition Width="6" />
+                                  <ColumnDefinition Width="1.0*" />
+                                  <ColumnDefinition Width="26" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Text="{Binding Label, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource StudioTextBoxStyle}"
+                                         Padding="6,4"
+                                         FontSize="11" />
+                                <ComboBox Grid.Column="2"
+                                          ItemsSource="{Binding DataContext.Fragments, RelativeSource={RelativeSource AncestorType=Window}}"
+                                          DisplayMemberPath="Name"
+                                          SelectedValuePath="FragmentId"
+                                          SelectedValue="{Binding TargetFragmentId, Mode=TwoWay}"
+                                          Style="{StaticResource StudioComboBoxStyle}"
+                                          FontSize="11" />
+                                <Button Grid.Column="3"
+                                        Content="✕"
+                                        Style="{StaticResource MicroIconButtonStyle}"
+                                        Click="OnRemoveBranchOptionClick"
+                                        Margin="4,0,0,0" />
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Border>
                   </StackPanel>
 
                   <!-- 右侧在场状态 + 3×5 距离×站位矩阵 -->

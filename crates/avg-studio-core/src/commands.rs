@@ -80,6 +80,11 @@ pub enum EditorCommand {
     SaveProjectFile {
         path: String,
     },
+    /// 在指定章节内新建一个空白剧情片段（预置一条对白积木，便于零代码作者创建分支路线与结局）。
+    CreateFragment {
+        chapter_id: ChapterId,
+        name: String,
+    },
     ExportStandalonePackage {
         output_dir: String,
         #[serde(default)]

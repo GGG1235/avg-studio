@@ -217,6 +217,44 @@ impl StudioCore {
                 self.revision += 1;
                 StudioDeltaKind::ProjectSaved { path }
             }
+            EditorCommand::CreateFragment { chapter_id, name } => {
+                let Some(chapter) = self
+                    .project
+                    .chapters
+                    .iter_mut()
+                    .find(|c| c.id == chapter_id)
+                else {
+                    return Err(StudioError::FragmentNotFound {
+                        chapter_id: chapter_id.0,
+                        fragment_id: name,
+                    });
+                };
+                let next_idx = chapter.fragments.len() + 1;
+                let mut new_id = FragmentId(format!("frag_{next_idx:02}"));
+                while chapter.fragments.iter().any(|f| f.id == new_id) {
+                    new_id = FragmentId(format!("frag_{}", chapter.fragments.len() + next_idx + 1));
+                }
+                let trimmed = name.trim();
+                let frag_name = if trimmed.is_empty() {
+                    format!("route_{next_idx:02}")
+                } else {
+                    trimmed.to_owned()
+                };
+                let starter_block = StoryBlock::Narration {
+                    id: BlockId(format!("blk_{}_start", new_id.0)),
+                    text: "...".to_owned(),
+                };
+                chapter.fragments.push(avg_schema::Fragment {
+                    id: new_id,
+                    name: frag_name,
+                    blocks: vec![starter_block],
+                });
+                self.revision += 1;
+                StudioDeltaKind::ProjectReloaded {
+                    project_id: self.project.id.clone(),
+                    project_name: self.project.name.clone(),
+                }
+            }
             EditorCommand::ExportStandalonePackage { output_dir, target } => {
                 let pak_path = export::export_standalone_package(
                     &self.project,

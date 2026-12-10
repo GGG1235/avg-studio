@@ -318,6 +318,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnCreateFragmentClick(object sender, RoutedEventArgs e) => _store.CreateNewFragment();
+
+    private void OnAddBranchOptionClick(object sender, RoutedEventArgs e) => _store.AddBranchOptionRow();
+
+    private void OnRemoveBranchOptionClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: EditableBranchOption opt })
+        {
+            _store.RemoveBranchOptionRow(opt);
+        }
+    }
+
     private void OnFlowNodeClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement { DataContext: FlowNodeCard card })

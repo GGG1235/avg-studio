@@ -51,6 +51,43 @@ public sealed record FragmentTabItem(string FragmentId, string Name, bool IsActi
 public sealed record RecentProjectItem(string Name, string FilePath, string LastOpenedLabel);
 
 /// <summary>
+/// 检查器中可零代码直接编辑的单条分支选项（选项文字 + 目标跳转片段）。
+/// </summary>
+public sealed class EditableBranchOption : INotifyPropertyChanged
+{
+    private string _label;
+    private string _targetFragmentId;
+
+    public EditableBranchOption(string label, string targetFragmentId)
+    {
+        _label = label;
+        _targetFragmentId = targetFragmentId;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Label
+    {
+        get => _label;
+        set
+        {
+            _label = value ?? string.Empty;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Label)));
+        }
+    }
+
+    public string TargetFragmentId
+    {
+        get => _targetFragmentId;
+        set
+        {
+            _targetFragmentId = value ?? "frag-main";
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TargetFragmentId)));
+        }
+    }
+}
+
+/// <summary>
 /// 素材库中的单个资源缩略图卡片（支持 PNG/JPG/WebP 实时缩略图与音频条目）。
 /// </summary>
 public sealed record AssetTileItem(
@@ -142,20 +179,26 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             }
         }
 
-        // 将仓库内置示例工程作为可选条目列出（不自动加载，由用户自行点击决定）
+        // 自动枚举仓库 examples/*/project.json 下的全部内置示例（无需硬编码列表）
         string? dir = AppContext.BaseDirectory;
         for (int depth = 0; depth < 7 && !string.IsNullOrEmpty(dir); depth++)
         {
-            foreach (string slug in new[] { "echoes-of-clocktower", "white-night-lighthouse", "starlight-atelier", "showcase-galgame" })
+            string examplesDir = Path.Combine(dir, "examples");
+            if (Directory.Exists(examplesDir))
             {
-                string candidate = Path.Combine(dir, "examples", slug, "project.json");
-                if (File.Exists(candidate) && seen.Add(candidate))
+                foreach (string subDir in Directory.EnumerateDirectories(examplesDir))
                 {
-                    RecentProjects.Add(new RecentProjectItem(
-                        ReadProjectDisplayName(candidate, slug),
-                        candidate,
-                        "Example"));
+                    string candidate = Path.Combine(subDir, "project.json");
+                    if (File.Exists(candidate) && seen.Add(candidate))
+                    {
+                        string slug = Path.GetFileName(subDir);
+                        RecentProjects.Add(new RecentProjectItem(
+                            ReadProjectDisplayName(candidate, slug),
+                            candidate,
+                            "Example"));
+                    }
                 }
+                break;
             }
             dir = Directory.GetParent(dir)?.FullName;
         }
@@ -271,6 +314,13 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
 
     public ObservableCollection<string> SpeakerSuggestions { get; } = [];
 
+    public ObservableCollection<EditableBranchOption> EditableBranchOptions { get; } = [];
+
+    public System.Windows.Visibility BranchEditorVisibility =>
+        _selectedBlock?.BlockKind == "branch"
+            ? System.Windows.Visibility.Visible
+            : System.Windows.Visibility.Collapsed;
+
     public string this[string i18nKey] => AvgFfiNative.Translate(_handle, i18nKey);
 
     public string ActiveLocale => AvgFfiNative.CurrentLocale(_handle);
@@ -302,6 +352,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             Notify(nameof(HasSelectedBlock));
             Notify(nameof(EditPrimaryText));
             Notify(nameof(EditSecondaryText));
+            LoadBranchOptionsForSelected(value?.BlockId);
+            Notify(nameof(BranchEditorVisibility));
             if (value is not null)
             {
                 DispatchAndRefresh(
@@ -684,9 +736,47 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             {
                 type = "sound",
                 id,
-                channel = "bgm",
+                channel = string.IsNullOrWhiteSpace(_editSecondaryText) ? "bgm" : _editSecondaryText,
                 audio_uri = _editPrimaryText,
                 loop_playback = true
+            },
+            "branch" => new
+            {
+                type = "branch",
+                id,
+                options = EditableBranchOptions.Select(o => new
+                {
+                    label = o.Label,
+                    target_fragment_id = o.TargetFragmentId,
+                }).ToArray()
+            },
+            "particle" => new
+            {
+                type = "particle",
+                id,
+                enabled = true,
+                preset = string.IsNullOrWhiteSpace(_editPrimaryText) ? "snow" : _editPrimaryText.Trim(),
+                intensity = 0.6
+            },
+            "switchDialogueStyle" => new
+            {
+                type = "switchDialogueStyle",
+                id,
+                style = string.IsNullOrWhiteSpace(_editPrimaryText) ? "bottom_adv" : _editPrimaryText.Trim()
+            },
+            "callFragment" => new
+            {
+                type = "callFragment",
+                id,
+                target_fragment_id = string.IsNullOrWhiteSpace(_editPrimaryText) ? _activeFragmentId : _editPrimaryText.Trim()
+            },
+            "setVar" => new
+            {
+                type = "setVar",
+                id,
+                variable_key = string.IsNullOrWhiteSpace(_editSecondaryText) ? "flag_a" : _editSecondaryText.Trim(),
+                value = ParseVariableLiteral(_editPrimaryText),
+                persistent_global = false
             },
             _ => null,
         };
@@ -878,6 +968,76 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     /// <summary>
     /// 切换当前正在编辑的剧本片段（支持从顶部片段标签或叙事地图节点直接跳转）。
     /// </summary>
+    public void CreateNewFragment()
+    {
+        int nextNum = Fragments.Count + 1;
+        DispatchAndRefresh(
+            new { cmd = "create_fragment", chapter_id = _activeChapterId, name = $"route_{nextNum:D2}" },
+            reloadList: true);
+        if (Fragments.Count > 0)
+        {
+            SelectFragment(Fragments[^1].FragmentId);
+        }
+    }
+
+    public void AddBranchOptionRow()
+    {
+        string target = Fragments.FirstOrDefault()?.FragmentId ?? _activeFragmentId;
+        EditableBranchOptions.Add(new EditableBranchOption("Option", target));
+    }
+
+    public void RemoveBranchOptionRow(EditableBranchOption option)
+    {
+        if (EditableBranchOptions.Count > 1)
+        {
+            EditableBranchOptions.Remove(option);
+        }
+    }
+
+    private void LoadBranchOptionsForSelected(string? blockId)
+    {
+        EditableBranchOptions.Clear();
+        if (string.IsNullOrEmpty(blockId) || _selectedBlock?.BlockKind != "branch")
+        {
+            return;
+        }
+        try
+        {
+            string raw = AvgFfiNative.SnapshotJson(_handle);
+            using JsonDocument doc = JsonDocument.Parse(raw);
+            JsonElement chapters = doc.RootElement.GetProperty("project").GetProperty("chapters");
+            if (chapters.GetArrayLength() == 0)
+            {
+                return;
+            }
+            foreach (JsonElement frag in chapters[0].GetProperty("fragments").EnumerateArray())
+            {
+                if (frag.GetProperty("id").GetString() != _activeFragmentId)
+                {
+                    continue;
+                }
+                foreach (JsonElement blk in frag.GetProperty("blocks").EnumerateArray())
+                {
+                    if (blk.GetProperty("id").GetString() == blockId
+                        && blk.TryGetProperty("options", out JsonElement opts))
+                    {
+                        foreach (JsonElement opt in opts.EnumerateArray())
+                        {
+                            string lbl = opt.GetProperty("label").GetString() ?? "Option";
+                            string tgt = opt.GetProperty("target_fragment_id").GetString() ?? _activeFragmentId;
+                            EditableBranchOptions.Add(new EditableBranchOption(lbl, tgt));
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 忽略快照解析异常
+        }
+    }
+
     public void SelectFragment(string fragmentId)
     {
         if (string.IsNullOrWhiteSpace(fragmentId) || _activeFragmentId == fragmentId)
@@ -1611,6 +1771,24 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             secondary,
             accentHex,
             avatarInitial);
+    }
+
+    private static object ParseVariableLiteral(string raw)
+    {
+        string trimmed = raw.Trim();
+        if (bool.TryParse(trimmed, out bool b))
+        {
+            return b;
+        }
+        if (long.TryParse(trimmed, out long i))
+        {
+            return i;
+        }
+        if (double.TryParse(trimmed, out double d))
+        {
+            return d;
+        }
+        return trimmed;
     }
 
     private static string? TryString(JsonElement elem, string prop) =>
