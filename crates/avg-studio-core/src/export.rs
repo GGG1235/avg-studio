@@ -63,7 +63,7 @@ pub(crate) fn export_standalone_package(
         ExportTarget::WindowsDesktop => {
             let pak_path = output_dir.join("game.avgpak");
             builder.write_to_file(&pak_path, &master_key)?;
-            copy_prebuilt_player_if_present(output_dir, &safe_stem, true);
+            copy_prebuilt_player_if_present(output_dir, &safe_stem, true, project_root);
             write_steam_appid_if_enabled(output_dir, project)?;
             Ok(pak_path)
         }
@@ -77,7 +77,7 @@ pub(crate) fn export_standalone_package(
 
             let pak_path = res_dir.join("game.avgpak");
             builder.write_to_file(&pak_path, &master_key)?;
-            copy_prebuilt_player_if_present(&macos_dir, &safe_stem, false);
+            copy_prebuilt_player_if_present(&macos_dir, &safe_stem, false, project_root);
             write_steam_appid_if_enabled(&macos_dir, project)?;
 
             let plist = format!(
@@ -109,12 +109,32 @@ pub(crate) fn export_standalone_package(
             let pak_path = output_dir.join("game.avgpak");
             builder.write_to_file(&pak_path, &master_key)?;
 
+            // 将工程引用的所有图片/动图/音频素材复制到 Web 输出目录，保证双击 index.html 或静态托管均可直接播放
+            if let Some(root) = project_root {
+                let mut referenced_uris = BTreeSet::new();
+                for chapter in &project.chapters {
+                    for fragment in &chapter.fragments {
+                        collect_asset_uris(&fragment.blocks, &mut referenced_uris);
+                    }
+                }
+                for uri in referenced_uris {
+                    let src = root.join(&uri);
+                    if src.is_file() {
+                        let dst = output_dir.join(&uri);
+                        if let Some(parent) = dst.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+            }
+
             let web_manifest = serde_json::json!({
                 "project_id": project.id,
                 "name": project.name,
                 "resolution": project.resolution,
                 "pak": "game.avgpak",
-                "renderer": "wgpu-wasm32"
+                "renderer": "html5-canvas-avg"
             });
             fs::write(
                 output_dir.join("manifest.json"),
@@ -122,26 +142,17 @@ pub(crate) fn export_standalone_package(
                     .map_err(|err| std::io::Error::other(err.to_string()))?,
             )?;
 
-            let html = format!(
-                r#"<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>{}</title>
-  <style>html,body,canvas{{margin:0;width:100%;height:100%;background:#000;overflow:hidden;}}</style>
-</head>
-<body>
-  <canvas id="avg-stage-canvas" width="{}" height="{}"></canvas>
-  <script type="module">
-    // WebAssembly + WebGPU 运行时挂载入口（读取同目录 manifest.json 与 game.avgpak）。
-    window.__AVG_WEB_MANIFEST__ = "manifest.json";
-  </script>
-</body>
-</html>
-"#,
-                project.name, project.resolution.width, project.resolution.height
-            );
+            let embedded_json = serde_json::to_string(project)
+                .map_err(|err| std::io::Error::other(err.to_string()))?
+                .replace("</", "<\\/");
+            let skin = &project.ui_skin;
+            let html = include_str!("web_player_template.html")
+                .replace("__AVG_TITLE__", &project.name)
+                .replace("__AVG_ACCENT__", &skin.accent_hex)
+                .replace("__AVG_DLG_BG__", &skin.dialogue_bg_hex)
+                .replace("__AVG_DLG_TEXT__", &skin.text_hex)
+                .replace("__AVG_RADIUS__", &format!("{:.0}", skin.corner_radius_px))
+                .replace("__AVG_PROJECT_JSON__", &embedded_json);
             fs::write(output_dir.join("index.html"), html)?;
             Ok(pak_path)
         }
@@ -249,18 +260,33 @@ fn collect_asset_uris(blocks: &[StoryBlock], out: &mut BTreeSet<String>) {
     }
 }
 
-fn copy_prebuilt_player_if_present(output_dir: &Path, safe_stem: &str, windows_target: bool) {
+fn copy_prebuilt_player_if_present(
+    output_dir: &Path,
+    safe_stem: &str,
+    windows_target: bool,
+    project_root: Option<&Path>,
+) {
     let binary_name = if windows_target {
         "avg-player-desktop.exe"
     } else {
         "avg-player-desktop"
     };
 
-    let mut search_candidates: Vec<PathBuf> = Vec::with_capacity(4);
+    let mut search_candidates: Vec<PathBuf> = Vec::with_capacity(24);
     if let Ok(current_exe) = std::env::current_exe()
         && let Some(dir) = current_exe.parent()
     {
         search_candidates.push(dir.join(binary_name));
+        for anc in dir.ancestors().take(8) {
+            search_candidates.push(anc.join("target/release").join(binary_name));
+            search_candidates.push(anc.join("target/debug").join(binary_name));
+        }
+    }
+    if let Some(root) = project_root {
+        for anc in root.ancestors().take(6) {
+            search_candidates.push(anc.join("target/release").join(binary_name));
+            search_candidates.push(anc.join("target/debug").join(binary_name));
+        }
     }
     search_candidates.push(PathBuf::from("target/release").join(binary_name));
     search_candidates.push(PathBuf::from("target/debug").join(binary_name));

@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>__AVG_TITLE__</title>
+  <style>
+    :root { --accent: __AVG_ACCENT__; --dlg-bg: __AVG_DLG_BG__; --dlg-text: __AVG_DLG_TEXT__; --radius: __AVG_RADIUS__px; }
+    * { box-sizing: border-box; user-select: none; }
+    html, body { margin: 0; width: 100%; height: 100%; background: #07090f; color: #f8fafc; font-family: "Segoe UI", "Microsoft YaHei", "Hiragino Sans", sans-serif; overflow: hidden; }
+    #viewport { position: relative; width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; background: #05070c; }
+    #stage { position: relative; width: min(100vw, 177.78vh); height: min(100vh, 56.25vw); overflow: hidden; background: #0b1020; box-shadow: 0 24px 80px rgba(0,0,0,0.75); }
+    #bg-layer, #parallax-layer { position: absolute; inset: -3%; width: 106%; height: 106%; background-size: cover; background-position: center; transition: opacity 0.45s ease, transform 0.15s ease-out; }
+    #parallax-layer { pointer-events: none; opacity: 0.9; }
+    #particles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #portraits { position: absolute; inset: 0; pointer-events: none; }
+    .portrait { position: absolute; bottom: 0; height: 78%; transform: translateX(-50%); transition: filter 0.25s ease, transform 0.25s ease, opacity 0.25s ease; object-fit: contain; }
+    .portrait.dim { filter: brightness(0.62); }
+    #curtain-top, #curtain-bot { position: absolute; left: 0; width: 100%; height: 0; background: #05070c; transition: height 0.35s ease; z-index: 12; pointer-events: none; }
+    #curtain-top { top: 0; } #curtain-bot { bottom: 0; }
+    #stage.letterbox #curtain-top, #stage.letterbox #curtain-bot { height: 11%; }
+    #floating-banner { position: absolute; top: 8%; left: 50%; transform: translateX(-50%); padding: 8px 22px; border-radius: 999px; background: rgba(12,16,28,0.76); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.18); font-size: 1.05rem; letter-spacing: 0.04em; z-index: 15; display: none; }
+    #badge-3d { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); padding: 18px 28px; border-radius: 16px; background: rgba(15,23,42,0.82); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.22); text-align: center; z-index: 10; display: none; }
+    #dialogue-wrap { position: absolute; left: 4.5%; right: 4.5%; bottom: 52px; z-index: 20; transition: all 0.25s ease; }
+    #dialogue-wrap.nvl { top: 8%; bottom: 64px; left: 10%; right: 10%; }
+    #dialogue-wrap.cinematic { left: 16%; right: 16%; bottom: 13%; text-align: center; }
+    #speaker-pill { display: inline-block; margin-bottom: -10px; margin-left: 16px; padding: 5px 18px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 700; font-size: 0.95rem; box-shadow: 0 6px 18px rgba(0,0,0,0.35); position: relative; z-index: 2; }
+    #dialogue-box { min-height: 132px; padding: 22px 26px 18px; border-radius: var(--radius); background: var(--dlg-bg); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.18); border-top: 2px solid var(--accent); color: var(--dlg-text); font-size: 1.15rem; line-height: 1.65; box-shadow: 0 14px 36px rgba(0,0,0,0.45); cursor: pointer; }
+    #dialogue-wrap.nvl #dialogue-box { height: 100%; overflow-y: auto; }
+    #choices { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(5,8,16,0.38); z-index: 25; }
+    .choice-btn { width: min(68%, 620px); padding: 14px 22px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.24); background: rgba(15,23,42,0.88); backdrop-filter: blur(12px); color: #f8fafc; font-size: 1.05rem; cursor: pointer; transition: transform 0.12s ease, background 0.15s ease; }
+    .choice-btn:hover:not(:disabled) { background: var(--accent); transform: translateY(-2px); }
+    .choice-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    #hud { position: absolute; right: 4.5%; bottom: 10px; display: flex; gap: 6px; z-index: 22; }
+    .hud-btn { padding: 5px 11px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(15,23,42,0.78); color: #e2e8f0; font-size: 0.82rem; cursor: pointer; backdrop-filter: blur(8px); }
+    .hud-btn.active, .hud-btn:hover { background: var(--accent); color: #fff; }
+    #title-screen { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: space-between; padding: 6% 8%; background: radial-gradient(circle at 30% 40%, rgba(15,23,42,0.45), rgba(5,8,18,0.86)); backdrop-filter: blur(4px); }
+    #title-card { max-width: 56%; padding: 26px 32px; border-radius: 18px; background: rgba(15,23,42,0.78); border: 1px solid rgba(255,255,255,0.18); border-left: 4px solid var(--accent); }
+    #title-card h1 { margin: 0 0 8px; font-size: 2.1rem; }
+    #title-card p { margin: 0; color: #cbd5e1; font-size: 0.95rem; }
+    #title-menu { display: flex; flex-direction: column; gap: 12px; width: 240px; }
+    .title-btn { padding: 13px 18px; border-radius: 11px; border: 1px solid rgba(255,255,255,0.2); background: rgba(15,23,42,0.85); color: #fff; font-size: 1rem; cursor: pointer; transition: background 0.15s ease; }
+    .title-btn:hover:not(:disabled) { background: var(--accent); }
+    .title-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    #backlog-modal { position: absolute; inset: 6%; z-index: 35; display: none; flex-direction: column; border-radius: 16px; background: rgba(10,14,24,0.94); border: 1px solid rgba(255,255,255,0.2); padding: 20px 24px; }
+    #backlog-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+    .log-item { padding: 10px 14px; border-radius: 10px; background: rgba(255,255,255,0.06); }
+    .log-spk { color: var(--accent); font-weight: 700; font-size: 0.88rem; margin-bottom: 3px; }
+    .hidden-ui #dialogue-wrap, .hidden-ui #hud, .hidden-ui #floating-banner { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage">
+      <div id="bg-layer"></div>
+      <div id="parallax-layer"></div>
+      <canvas id="particles"></canvas>
+      <div id="portraits"></div>
+      <div id="curtain-top"></div>
+      <div id="curtain-bot"></div>
+      <div id="floating-banner"></div>
+      <div id="badge-3d"></div>
+      <div id="dialogue-wrap">
+        <div id="speaker-pill" style="display:none"></div>
+        <div id="dialogue-box"></div>
+      </div>
+      <div id="choices"></div>
+      <div id="hud">
+        <button class="hud-btn" id="btn-auto">Auto</button>
+        <button class="hud-btn" id="btn-log">Log</button>
+        <button class="hud-btn" id="btn-hide">Hide</button>
+        <button class="hud-btn" id="btn-qsave">Save</button>
+        <button class="hud-btn" id="btn-qload">Load</button>
+        <button class="hud-btn" id="btn-lang">Lang</button>
+        <button class="hud-btn" id="btn-title">Title</button>
+      </div>
+      <div id="backlog-modal">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong id="log-title">Dialogue Backlog</strong>
+          <button class="hud-btn" id="btn-log-close">Close</button>
+        </div>
+        <div id="backlog-list"></div>
+      </div>
+      <div id="title-screen">
+        <div id="title-card">
+          <h1 id="game-title">__AVG_TITLE__</h1>
+          <p id="game-sub">AVG Studio Web Playable Runtime</p>
+        </div>
+        <div id="title-menu">
+          <button class="title-btn" id="btn-new">Start New Game</button>
+          <button class="title-btn" id="btn-cont">Continue</button>
+          <button class="title-btn" id="btn-title-lang">Language: zh-CN</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script id="avg-project-data" type="application/json">__AVG_PROJECT_JSON__</script>
+  <script>
+  (() => {
+    const project = JSON.parse(document.getElementById("avg-project-data").textContent);
+    const UI = {
+      "zh-CN": { newG: "开始新游戏", cont: "继续游玩", auto: "自动", log: "历史", hide: "隐藏", save: "存档", load: "读档", title: "标题", close: "关闭", lang: "语言：中文", logTitle: "历史对话回看", scene3d: "3D 模型场景（桌面版支持实时 wgpu 渲染）" },
+      "en-US": { newG: "New Game", cont: "Continue", auto: "Auto", log: "Log", hide: "Hide", save: "Save", load: "Load", title: "Title", close: "Close", lang: "Lang: EN", logTitle: "Dialogue Backlog", scene3d: "3D Model Scene (Full wgpu 3D in Desktop Player)" },
+      "ja-JP": { newG: "はじめから", cont: "つづきから", auto: "オート", log: "履歴", hide: "非表示", save: "セーブ", load: "ロード", title: "タイトル", close: "閉じる", lang: "言語：日本語", logTitle: "バックログ", scene3d: "3D モデルシーン（デスクトップ版で wgpu 3D 描画）" },
+      "de-DE": { newG: "Neues Spiel", cont: "Fortsetzen", auto: "Auto", log: "Log", hide: "Ausbl.", save: "Speichern", load: "Laden", title: "Titel", close: "Schließen", lang: "Sprache: DE", logTitle: "Dialogverlauf", scene3d: "3D-Modellszene (Volles wgpu-3D im Desktop-Player)" }
+    };
+    const locales = ["zh-CN", "en-US", "ja-JP", "de-DE"];
+    let localeIdx = 0;
+    const saveKey = "avg_web_save_" + (project.id || "default");
+
+    const elStage = document.getElementById("stage");
+    const elBg = document.getElementById("bg-layer");
+    const elParallax = document.getElementById("parallax-layer");
+    const elPortraits = document.getElementById("portraits");
+    const elBanner = document.getElementById("floating-banner");
+    const elBadge3d = document.getElementById("badge-3d");
+    const elDlgWrap = document.getElementById("dialogue-wrap");
+    const elSpeaker = document.getElementById("speaker-pill");
+    const elDlgBox = document.getElementById("dialogue-box");
+    const elChoices = document.getElementById("choices");
+    const elTitle = document.getElementById("title-screen");
+    const elBacklog = document.getElementById("backlog-modal");
+    const elBacklogList = document.getElementById("backlog-list");
+    const pCanvas = document.getElementById("particles");
+    const pCtx = pCanvas.getContext("2d");
+
+    let bgmAudio = null;
+    let state = {
+      chapterIdx: 0,
+      fragId: "frag-main",
+      blockIdx: 0,
+      callStack: [],
+      vars: Object.assign({}, project.initial_variables || {}),
+      portraits: {},
+      focusRule: null,
+      parallaxAmp: 0,
+      particlePreset: null,
+      backlog: [],
+      curBlockId: null,
+      curSpeaker: null,
+      curRawText: "",
+      curBranchId: null,
+      curChoices: null,
+      autoPlay: false,
+      typingTimer: null,
+      autoTimer: null,
+      fullText: "",
+      shownLen: 0,
+    };
+
+    const curLocale = () => locales[localeIdx];
+    const tUi = (k) => (UI[curLocale()] || UI["en-US"])[k] || k;
+    const resolveText = (key, fallback) => {
+      const tbl = project.script_translations && project.script_translations[curLocale()];
+      return (tbl && tbl[key]) ? tbl[key] : fallback;
+    };
+
+    function refreshUiLabels() {
+      document.getElementById("btn-new").textContent = tUi("newG");
+      document.getElementById("btn-cont").textContent = tUi("cont");
+      document.getElementById("btn-cont").disabled = !localStorage.getItem(saveKey);
+      document.getElementById("btn-title-lang").textContent = tUi("lang");
+      document.getElementById("btn-auto").textContent = tUi("auto");
+      document.getElementById("btn-log").textContent = tUi("log");
+      document.getElementById("btn-hide").textContent = tUi("hide");
+      document.getElementById("btn-qsave").textContent = tUi("save");
+      document.getElementById("btn-qload").textContent = tUi("load");
+      document.getElementById("btn-lang").textContent = tUi("lang");
+      document.getElementById("btn-title").textContent = tUi("title");
+      document.getElementById("log-title").textContent = tUi("logTitle");
+      document.getElementById("btn-log-close").textContent = tUi("close");
+      if (state.curBlockId) {
+        showDialogue(state.curSpeaker, resolveText(state.curBlockId, state.curRawText), true);
+      }
+      if (state.curChoices && state.curBranchId) renderChoices();
+    }
+
+    function getFragment(fid) {
+      const ch = project.chapters[state.chapterIdx];
+      return ch.fragments.find(f => f.id === fid) || ch.fragments[0];
+    }
+
+    function playAudio(ch, uri, loop) {
+      if (!uri) return;
+      try {
+        if (ch === "bgm" || ch === "ambience") {
+          if (bgmAudio) { bgmAudio.pause(); bgmAudio = null; }
+          bgmAudio = new Audio(uri);
+          bgmAudio.loop = !!loop;
+          bgmAudio.volume = 0.55;
+          bgmAudio.play().catch(() => {});
+        } else {
+          const a = new Audio(uri);
+          a.volume = 0.75;
+          a.play().catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    function renderPortraits(activeSpeaker) {
+      elPortraits.innerHTML = "";
+      Object.values(state.portraits).forEach(p => {
+        const img = document.createElement("img");
+        img.src = p.uri;
+        img.className = "portrait";
+        if (state.focusRule && activeSpeaker && p.id.toLowerCase() !== activeSpeaker.toLowerCase()) {
+          img.classList.add("dim");
+        }
+        img.style.left = p.x + "%";
+        img.style.transform = `translateX(-50%) scale(${p.scale || 1})`;
+        elPortraits.appendChild(img);
+      });
+    }
+
+    function showDialogue(speaker, text, instant) {
+      clearInterval(state.typingTimer);
+      clearTimeout(state.autoTimer);
+      state.fullText = text || "";
+      elSpeaker.style.display = speaker ? "inline-block" : "none";
+      elSpeaker.textContent = speaker || "";
+      renderPortraits(speaker);
+      if (instant) {
+        state.shownLen = state.fullText.length;
+        elDlgBox.textContent = state.fullText;
+        scheduleAutoIfNeeded();
+        return;
+      }
+      state.shownLen = 0;
+      elDlgBox.textContent = "";
+      state.typingTimer = setInterval(() => {
+        state.shownLen = Math.min(state.fullText.length, state.shownLen + 2);
+        elDlgBox.textContent = state.fullText.slice(0, state.shownLen);
+        if (state.shownLen >= state.fullText.length) {
+          clearInterval(state.typingTimer);
+          scheduleAutoIfNeeded();
+        }
+      }, 28);
+    }
+
+    function scheduleAutoIfNeeded() {
+      clearTimeout(state.autoTimer);
+      if (state.autoPlay && !state.curChoices && elTitle.style.display === "none") {
+        state.autoTimer = setTimeout(() => stepVm(), 2000);
+      }
+    }
+
+    function renderChoices() {
+      elChoices.innerHTML = "";
+      elChoices.style.display = "flex";
+      state.curChoices.forEach((opt, idx) => {
+        const btn = document.createElement("button");
+        btn.className = "choice-btn";
+        btn.textContent = resolveText(`${state.curBranchId}#opt${idx}`, opt.label);
+        if (opt.required_flag && !state.vars[opt.required_flag]) btn.disabled = true;
+        btn.onclick = () => {
+          elChoices.style.display = "none";
+          state.curChoices = null;
+          state.fragId = opt.target_fragment_id;
+          state.blockIdx = 0;
+          stepVm();
+        };
+        elChoices.appendChild(btn);
+      });
+    }
+
+    function evalCmp(actual, op, expected) {
+      if (op === "eq") return actual === expected;
+      if (op === "ne") return actual !== expected;
+      if (op === "gt") return Number(actual) > Number(expected);
+      if (op === "gte") return Number(actual) >= Number(expected);
+      if (op === "lt") return Number(actual) < Number(expected);
+      if (op === "lte") return Number(actual) <= Number(expected);
+      return false;
+    }
+
+    function execBlock(b) {
+      switch (b.type) {
+        case "scene": {
+          elBanner.style.display = "none";
+          const u = (b.background_uri || "").toLowerCase();
+          if (u.endsWith(".glb") || u.endsWith(".gltf")) {
+            elBg.style.backgroundImage = "radial-gradient(circle at 50% 45%, #1e3a5f, #070b14)";
+            elBadge3d.style.display = "block";
+            elBadge3d.innerHTML = `<strong>${b.background_uri}</strong><div style="margin-top:6px;font-size:0.85rem;color:#94a3b8">${tUi("scene3d")}</div>`;
+          } else {
+            elBadge3d.style.display = "none";
+            elBg.style.backgroundImage = b.background_uri ? `url("${b.background_uri}")` : "none";
+          }
+          const pl = (b.parallax_layers && b.parallax_layers[0]) ? b.parallax_layers[0].image_uri : "";
+          elParallax.style.backgroundImage = pl ? `url("${pl}")` : "none";
+          state.parallaxAmp = b.mouse_parallax_amplitude || 0;
+          return false;
+        }
+        case "characterStage":
+          state.portraits[b.character_id] = { id: b.character_id, uri: b.portrait_uri, x: b.x_percent || 50, scale: b.scale || 1 };
+          renderPortraits(state.curSpeaker);
+          return false;
+        case "removeCharacter":
+          delete state.portraits[b.character_id];
+          renderPortraits(state.curSpeaker);
+          return false;
+        case "portraitStyleRule":
+          state.focusRule = !!b.highlight_active_speaker;
+          return false;
+        case "floatingText":
+          elBanner.textContent = resolveText(b.id, b.text);
+          elBanner.style.display = "block";
+          return false;
+        case "switchDialogueStyle":
+          elDlgWrap.className = b.style === "full_screen_nvl" ? "nvl" : (b.style === "cinematic_centered" ? "cinematic" : "");
+          return false;
+        case "curtain":
+          elStage.classList.toggle("letterbox", !!b.closed);
+          return false;
+        case "particle":
+          state.particlePreset = b.enabled ? b.preset : null;
+          return false;
+        case "sound":
+          playAudio(b.channel, b.audio_uri, b.loop_playback);
+          return false;
+        case "stopSound":
+          if (b.channel === "bgm" && bgmAudio) { bgmAudio.pause(); bgmAudio = null; }
+          return false;
+        case "setVar":
+          state.vars[b.variable_key] = b.value;
+          return false;
+        case "callFragment":
+          state.callStack.push({ fragId: state.fragId, blockIdx: state.blockIdx });
+          state.fragId = b.target_fragment_id;
+          state.blockIdx = 0;
+          return false;
+        case "if": {
+          const ok = evalCmp(state.vars[b.variable_key], b.op, b.expected);
+          const list = ok ? (b.then_blocks || []) : (b.else_blocks || []);
+          for (const sub of list) { if (execBlock(sub)) return true; }
+          return false;
+        }
+        case "dialogue": {
+          const txt = resolveText(b.id, b.text);
+          state.curBlockId = b.id; state.curSpeaker = b.speaker; state.curRawText = b.text;
+          state.backlog.push({ speaker: b.speaker, text: txt });
+          if (b.voice_uri) playAudio("voice", b.voice_uri, false);
+          showDialogue(b.speaker, txt, false);
+          return true;
+        }
+        case "narration": {
+          const txt = resolveText(b.id, b.text);
+          state.curBlockId = b.id; state.curSpeaker = null; state.curRawText = b.text;
+          state.backlog.push({ speaker: null, text: txt });
+          showDialogue(null, txt, false);
+          return true;
+        }
+        case "branch": {
+          state.curBranchId = b.id;
+          state.curChoices = (b.options || []).filter(o => !o.visible_if_flag || !!state.vars[o.visible_if_flag]);
+          renderChoices();
+          return true;
+        }
+        case "returnToEntry":
+          openTitleScreen();
+          return true;
+        default:
+          return false;
+      }
+    }
+
+    function stepVm() {
+      if (state.curChoices) return;
+      if (state.shownLen < state.fullText.length) {
+        showDialogue(state.curSpeaker, state.fullText, true);
+        return;
+      }
+      for (let guard = 0; guard < 128; guard++) {
+        const frag = getFragment(state.fragId);
+        if (!frag || state.blockIdx >= frag.blocks.length) {
+          if (state.callStack.length > 0) {
+            const ret = state.callStack.pop();
+            state.fragId = ret.fragId;
+            state.blockIdx = ret.blockIdx;
+            continue;
+          }
+          openTitleScreen();
+          return;
+        }
+        const blk = frag.blocks[state.blockIdx++];
+        if (execBlock(blk)) return;
+      }
+    }
+
+    function startNewGame() {
+      const ch = project.chapters[0];
+      const mainFrag = ch.fragments.find(f => f.name === "main") || ch.fragments[0];
+      state.chapterIdx = 0; state.fragId = mainFrag.id; state.blockIdx = 0;
+      state.callStack = []; state.vars = Object.assign({}, project.initial_variables || {});
+      state.portraits = {}; state.backlog = []; state.curChoices = null;
+      state.shownLen = 0; state.fullText = "";
+      elChoices.style.display = "none"; elTitle.style.display = "none"; elStage.classList.remove("hidden-ui");
+      stepVm();
+    }
+
+    function openTitleScreen() {
+      clearTimeout(state.autoTimer);
+      state.autoPlay = false;
+      document.getElementById("btn-auto").classList.remove("active");
+      elTitle.style.display = "flex";
+      const firstScene = project.chapters[0].fragments[0].blocks.find(b => b.type === "scene" && b.background_uri && !b.background_uri.endsWith(".glb"));
+      if (firstScene) elBg.style.backgroundImage = `url("${firstScene.background_uri}")`;
+      refreshUiLabels();
+    }
+
+    // 柔和粒子背景循环
+    const pts = Array.from({ length: 42 }, () => ({ x: Math.random(), y: Math.random(), r: 1.5 + Math.random() * 2.6, s: 0.0005 + Math.random() * 0.0014 }));
+    function tickParticles() {
+      pCanvas.width = elStage.clientWidth || 1280;
+      pCanvas.height = elStage.clientHeight || 720;
+      pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+      if (state.particlePreset) {
+        const col = state.particlePreset === "fireflies" ? "rgba(180,255,190,0.72)" : (state.particlePreset === "sakura" ? "rgba(255,195,215,0.75)" : "rgba(255,244,215,0.65)");
+        pCtx.fillStyle = col;
+        for (const p of pts) {
+          p.y = (p.y + (state.particlePreset === "fireflies" ? -p.s : p.s) + 1) % 1;
+          p.x = (p.x + Math.sin(p.y * 12) * 0.0004 + 1) % 1;
+          pCtx.beginPath();
+          pCtx.arc(p.x * pCanvas.width, p.y * pCanvas.height, p.r, 0, Math.PI * 2);
+          pCtx.fill();
+        }
+      }
+      requestAnimationFrame(tickParticles);
+    }
+
+    elStage.addEventListener("mousemove", e => {
+      if (state.parallaxAmp <= 0) return;
+      const r = elStage.getBoundingClientRect();
+      const nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+      const ny = ((e.clientY - r.top) / r.height) * 2 - 1;
+      elBg.style.transform = `translate(${-nx * state.parallaxAmp * 0.5}px, ${-ny * state.parallaxAmp * 0.3}px)`;
+      elParallax.style.transform = `translate(${nx * state.parallaxAmp}px, ${ny * state.parallaxAmp * 0.6}px)`;
+    });
+
+    elDlgBox.onclick = () => stepVm();
+    document.getElementById("btn-new").onclick = () => startNewGame();
+    document.getElementById("btn-cont").onclick = () => {
+      const raw = localStorage.getItem(saveKey);
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      Object.assign(state, s, { curChoices: null, shownLen: 0, fullText: "" });
+      elTitle.style.display = "none"; elChoices.style.display = "none";
+      state.blockIdx = Math.max(0, state.blockIdx - 1);
+      stepVm();
+    };
+    const cycleLang = () => { localeIdx = (localeIdx + 1) % locales.length; refreshUiLabels(); };
+    document.getElementById("btn-lang").onclick = cycleLang;
+    document.getElementById("btn-title-lang").onclick = cycleLang;
+    document.getElementById("btn-auto").onclick = () => {
+      state.autoPlay = !state.autoPlay;
+      document.getElementById("btn-auto").classList.toggle("active", state.autoPlay);
+      scheduleAutoIfNeeded();
+    };
+    document.getElementById("btn-hide").onclick = () => elStage.classList.toggle("hidden-ui");
+    elStage.addEventListener("click", e => {
+      if (elStage.classList.contains("hidden-ui")) { elStage.classList.remove("hidden-ui"); e.stopPropagation(); }
+    }, true);
+    document.getElementById("btn-qsave").onclick = () => {
+      localStorage.setItem(saveKey, JSON.stringify({ chapterIdx: state.chapterIdx, fragId: state.fragId, blockIdx: state.blockIdx, callStack: state.callStack, vars: state.vars, portraits: state.portraits }));
+      refreshUiLabels();
+    };
+    document.getElementById("btn-qload").onclick = () => document.getElementById("btn-cont").click();
+    document.getElementById("btn-title").onclick = () => openTitleScreen();
+    document.getElementById("btn-log").onclick = () => {
+      elBacklogList.innerHTML = state.backlog.map(i => `<div class="log-item">${i.speaker ? `<div class="log-spk">${i.speaker}</div>` : ""}<div>${i.text}</div></div>`).join("");
+      elBacklog.style.display = "flex";
+    };
+    document.getElementById("btn-log-close").onclick = () => { elBacklog.style.display = "none"; };
+    window.addEventListener("keydown", e => {
+      if (elTitle.style.display !== "none" || elBacklog.style.display === "flex") return;
+      if (e.code === "Space" || e.code === "Enter") { e.preventDefault(); stepVm(); }
+    });
+
+    openTitleScreen();
+    tickParticles();
+  })();
+  </script>
+</body>
+</html>

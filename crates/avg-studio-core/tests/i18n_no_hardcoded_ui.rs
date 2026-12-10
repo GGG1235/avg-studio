@@ -100,6 +100,38 @@ fn extract_string_literals_ignoring_comments(src: &str) -> Vec<String> {
             continue;
         }
 
+        if ch == 'r' && matches!(chars.peek(), Some('#')) {
+            let mut hashes = 0usize;
+            while chars.peek() == Some(&'#') {
+                let _ = chars.next();
+                hashes += 1;
+            }
+            if chars.peek() == Some(&'"') {
+                let _ = chars.next();
+                let mut buf = String::new();
+                while let Some(c) = chars.next() {
+                    if c == '"' {
+                        let mut matched = 0usize;
+                        while matched < hashes && chars.peek() == Some(&'#') {
+                            let _ = chars.next();
+                            matched += 1;
+                        }
+                        if matched == hashes {
+                            break;
+                        }
+                        buf.push('"');
+                        for _ in 0..matched {
+                            buf.push('#');
+                        }
+                        continue;
+                    }
+                    buf.push(c);
+                }
+                literals.push(buf);
+            }
+            continue;
+        }
+
         if ch == '"' {
             let mut buf = String::new();
             while let Some(c) = chars.next() {
