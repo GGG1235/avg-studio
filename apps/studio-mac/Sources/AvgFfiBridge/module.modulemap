@@ -1,4 +1,4 @@
 module AvgFfiBridge [system] {
-    header "../../../crates/avg-ffi/include/avg_ffi.h"
+    header "../../../../crates/avg-ffi/include/avg_ffi.h"
     export *
 }

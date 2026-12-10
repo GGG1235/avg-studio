@@ -24,7 +24,15 @@ let package = Package(
                 .unsafeFlags(["-strict-concurrency=complete"])
             ],
             linkerSettings: [
-                .unsafeFlags(["-L../../target/debug", "-L../../target/release", "-lavg_ffi"])
+                .unsafeFlags([
+                    "-L../../target/debug",
+                    "-L../../target/release",
+                    "-lavg_ffi",
+                    "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../../../../target/debug",
+                    "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../../../../../target/debug",
+                    "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../../../../target/release",
+                    "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../../../../../target/release"
+                ])
             ]
         )
     ]
