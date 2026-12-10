@@ -19,6 +19,29 @@
   },
   "system_bindings": {},
   "action_bindings": {},
+  "script_translations": {
+    "en-US": {
+      "blk_title_banner": "Prologue · Starlight Atelier at Dusk",
+      "blk_dlg_01": "You're finally here. The sunset has painted every star chart in the atelier gold. (Click or Space to continue)",
+      "blk_dlg_02": "The Orionid meteor shower is forecast at the observatory tonight. Shall we bring the sketchbook up together?",
+      "blk_branch_prep#opt0": "Bring the star chart and sketchbook to draw the meteor shower",
+      "blk_branch_prep#opt1": "Head straight up to the observatory to enjoy the night breeze"
+    },
+    "ja-JP": {
+      "blk_title_banner": "序章 · 黄昏の星穹アトリエ",
+      "blk_dlg_01": "やっと来てくれたね。夕陽がアトリエの星図をぜんぶ金色に染めちゃったよ。（クリックまたはスペースで次へ）",
+      "blk_dlg_02": "今夜、天文台でオリオン座流星群が見える予報なんだ。スケッチブックを持って一緒に上がろうか？",
+      "blk_branch_prep#opt0": "星図とスケッチブックを持って流星群を描きに行く",
+      "blk_branch_prep#opt1": "手ぶらでそのまま天文台の夜風にあたりに行く"
+    },
+    "de-DE": {
+      "blk_title_banner": "Prolog · Sternenatelier in der Abenddämmerung",
+      "blk_dlg_01": "Du bist endlich da. Die Abendsonne hat jede Sternenkarte im Atelier golden gefärbt. (Klick oder Leertaste zum Fortfahren)",
+      "blk_dlg_02": "Heute Nacht ist an der Sternwarte der Orioniden-Meteorschauer angekündigt. Nehmen wir das Skizzenbuch mit hinauf?",
+      "blk_branch_prep#opt0": "Sternenkarte und Skizzenbuch mitnehmen, um den Meteorschauer zu zeichnen",
+      "blk_branch_prep#opt1": "Mit leeren Händen direkt zur Sternwarte gehen und die Nachtbrise genießen"
+    }
+  },
   "chapters": [
     {
       "id": "ch_01_atelier",

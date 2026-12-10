@@ -109,8 +109,16 @@ struct DesktopPlayerApp {
 
 impl DesktopPlayerApp {
     fn new(project: Project, media: MediaSource, save_dir: PathBuf) -> Self {
+        let settings: PlayerSettings = fs::read_to_string(save_dir.join("player_settings.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let mut i18n = I18nCatalog::new();
+        let _ = i18n.set_locale(&settings.locale);
+
         let shared = Arc::new(project);
         let mut vm = StoryVm::new(Arc::clone(&shared));
+        vm.set_active_locale(&settings.locale);
         let progress_path = save_dir.join("global_progress.json");
         if let Ok(raw) = fs::read_to_string(&progress_path)
             && let Ok(progress) = serde_json::from_str::<GlobalPlayProgress>(&raw)
@@ -118,13 +126,6 @@ impl DesktopPlayerApp {
             vm.merge_global_progress(progress);
         }
         let _ = vm.step();
-
-        let settings: PlayerSettings = fs::read_to_string(save_dir.join("player_settings.json"))
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        let mut i18n = I18nCatalog::new();
-        let _ = i18n.set_locale(&settings.locale);
         let audio = DesktopAudioPlayer::open_or_silent();
         audio.set_volumes(
             settings.master_volume,
@@ -477,6 +478,7 @@ impl DesktopPlayerApp {
     fn start_new_game(&mut self) {
         let progress = self.vm.global_progress();
         self.vm = StoryVm::new(Arc::clone(&self.project));
+        self.vm.set_active_locale(&self.settings.locale);
         self.vm.merge_global_progress(progress);
         let _ = self.vm.step();
         self.title_screen_open = false;
@@ -497,6 +499,7 @@ impl DesktopPlayerApp {
     fn return_to_title_screen(&mut self) {
         let progress = self.vm.global_progress();
         self.vm = StoryVm::new(Arc::clone(&self.project));
+        self.vm.set_active_locale(&self.settings.locale);
         self.vm.merge_global_progress(progress);
         let _ = self.vm.step();
         self.title_screen_open = true;
@@ -670,6 +673,7 @@ impl DesktopPlayerApp {
                 let next = avg_i18n::next_builtin_locale(&self.settings.locale);
                 self.settings.locale = next.to_owned();
                 let _ = self.i18n.set_locale(next);
+                self.vm.set_active_locale(next);
             }
             11 => {
                 self.toggle_settings();

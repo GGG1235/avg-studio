@@ -104,6 +104,10 @@ pub struct StoryVm {
     visited_blocks: BTreeSet<BlockId>,
     visited_fragments: BTreeSet<FragmentId>,
     dialogue_history: VecDeque<BacklogEntry>,
+    active_locale: String,
+    active_dialogue_block_id: Option<String>,
+    active_dialogue_fallback: Option<String>,
+    active_branch_block_id: Option<String>,
 }
 
 impl StoryVm {
@@ -134,7 +138,46 @@ impl StoryVm {
             visited_blocks: BTreeSet::new(),
             visited_fragments,
             dialogue_history: VecDeque::with_capacity(64),
+            active_locale: "zh-CN".to_owned(),
+            active_dialogue_block_id: None,
+            active_dialogue_fallback: None,
+            active_branch_block_id: None,
             project,
+        }
+    }
+
+    /// 运行时热切换剧本显示语言，并即时刷新当前舞台上的台词与选项文本。
+    pub fn set_active_locale(&mut self, locale: impl Into<String>) {
+        self.active_locale = locale.into();
+        if let (Some(blk_id), Some(fallback)) = (
+            self.active_dialogue_block_id.as_deref(),
+            self.active_dialogue_fallback.as_deref(),
+        ) {
+            let localized = self
+                .project
+                .resolve_localized_text(&self.active_locale, blk_id, fallback)
+                .to_owned();
+            let speaker = self.stage.dialogue.as_ref().and_then(|d| d.speaker.clone());
+            self.stage.set_dialogue_line(speaker, localized);
+            self.stage.reveal_all_glyphs();
+        }
+        if let (Some(branch_id), Some(opts)) = (
+            self.active_branch_block_id.as_deref(),
+            self.pending_choices.as_ref(),
+        ) {
+            for (idx, (btn, opt)) in self
+                .stage
+                .active_choices
+                .iter_mut()
+                .zip(opts.iter())
+                .enumerate()
+            {
+                let key = format!("{branch_id}#opt{idx}");
+                btn.label = self
+                    .project
+                    .resolve_localized_text(&self.active_locale, &key, &opt.label)
+                    .to_owned();
+            }
         }
     }
 
@@ -561,9 +604,15 @@ impl StoryVm {
                 voice_uri,
                 ..
             } => {
-                self.push_dialogue_history(Some(speaker.clone()), text.clone());
+                let localized = self
+                    .project
+                    .resolve_localized_text(&self.active_locale, &id.0, text)
+                    .to_owned();
+                self.active_dialogue_block_id = Some(id.0.clone());
+                self.active_dialogue_fallback = Some(text.clone());
+                self.push_dialogue_history(Some(speaker.clone()), localized.clone());
                 self.stage
-                    .set_dialogue_line(Some(speaker.clone()), text.clone());
+                    .set_dialogue_line(Some(speaker.clone()), localized);
                 self.stage.reveal_all_glyphs();
                 if let Some(v_uri) = voice_uri
                     && !v_uri.is_empty()
@@ -576,21 +625,32 @@ impl StoryVm {
                 })
             }
             StoryBlock::Narration { id, text } => {
-                self.push_dialogue_history(None, text.clone());
-                self.stage.set_dialogue_line(None, text.clone());
+                let localized = self
+                    .project
+                    .resolve_localized_text(&self.active_locale, &id.0, text)
+                    .to_owned();
+                self.active_dialogue_block_id = Some(id.0.clone());
+                self.active_dialogue_fallback = Some(text.clone());
+                self.push_dialogue_history(None, localized.clone());
+                self.stage.set_dialogue_line(None, localized);
                 self.stage.reveal_all_glyphs();
                 Some(VmStepOutcome::WaitingForAdvance {
                     block_id: id.clone(),
                 })
             }
             StoryBlock::FloatingText {
+                id,
                 text,
                 x_percent,
                 y_percent,
                 ..
             } => {
+                let localized = self
+                    .project
+                    .resolve_localized_text(&self.active_locale, &id.0, text)
+                    .to_owned();
                 self.stage.floating_texts.push(ActiveFloatingText {
-                    text: text.clone(),
+                    text: localized,
                     x_percent: *x_percent,
                     y_percent: *y_percent,
                 });
@@ -774,13 +834,22 @@ impl StoryVm {
                     })
                     .cloned()
                     .collect();
+                self.active_branch_block_id = Some(id.0.clone());
                 self.stage.active_choices = visible
                     .iter()
-                    .map(|opt| ActiveChoiceButton {
-                        label: opt.label.clone(),
-                        enabled: opt.required_flag.as_ref().is_none_or(|flag| {
-                            matches!(self.variables.get(flag), Some(VariableValue::Bool(true)))
-                        }),
+                    .enumerate()
+                    .map(|(opt_idx, opt)| {
+                        let key = format!("{}#opt{opt_idx}", id.0);
+                        let label = self
+                            .project
+                            .resolve_localized_text(&self.active_locale, &key, &opt.label)
+                            .to_owned();
+                        ActiveChoiceButton {
+                            label,
+                            enabled: opt.required_flag.as_ref().is_none_or(|flag| {
+                                matches!(self.variables.get(flag), Some(VariableValue::Bool(true)))
+                            }),
+                        }
                     })
                     .collect();
                 self.stage.hovered_choice = None;

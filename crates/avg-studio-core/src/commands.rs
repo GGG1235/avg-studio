@@ -96,6 +96,12 @@ pub enum EditorCommand {
     UpdateInGameUiSkin {
         skin: InGameUiSkin,
     },
+    /// 为指定积木（或分支选项 `block_id#opt0`）写入/清空特定语言下的剧本译文。
+    SetBlockTranslation {
+        key: String,
+        locale: String,
+        text: String,
+    },
     InsertBlock {
         chapter_id: ChapterId,
         fragment_id: FragmentId,

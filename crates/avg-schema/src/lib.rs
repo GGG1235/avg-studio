@@ -252,10 +252,44 @@ pub struct Project {
     pub system_bindings: BTreeMap<SystemSlot, String>,
     #[serde(default)]
     pub action_bindings: BTreeMap<SemanticInputAction, Vec<String>>,
+    /// 剧本多语言译文表：`locale (如 "de-DE" / "ja-JP" / "en-US") -> (block_id 或 "branch_id#opt0" -> 译文)`。
+    #[serde(default)]
+    pub script_translations: BTreeMap<String, BTreeMap<String, String>>,
     pub chapters: Vec<Chapter>,
 }
 
 impl Project {
+    /// 按当前语言代码解析指定积木或选项的剧本译文；若无译文则返回原始正文。
+    pub fn resolve_localized_text<'a>(
+        &'a self,
+        locale: &str,
+        key: &str,
+        fallback: &'a str,
+    ) -> &'a str {
+        self.script_translations
+            .get(locale)
+            .and_then(|table| table.get(key))
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback)
+    }
+
+    /// 写入或清空指定语言下某条积木的剧本译文（空字符串自动移除覆盖项，恢复回退原文）。
+    pub fn set_localized_text(&mut self, locale: &str, key: &str, text: String) {
+        if text.trim().is_empty() {
+            if let Some(table) = self.script_translations.get_mut(locale) {
+                table.remove(key);
+                if table.is_empty() {
+                    self.script_translations.remove(locale);
+                }
+            }
+        } else {
+            self.script_translations
+                .entry(locale.to_owned())
+                .or_default()
+                .insert(key.to_owned(), text);
+        }
+    }
     /// 创建一个绑定全部 11 个默认系统槽位与默认输入按键的最小合法空白工程。
     pub fn blank(project_id: impl Into<String>, project_name: impl Into<String>) -> Self {
         let entry_fragment = Fragment {
@@ -323,6 +357,7 @@ impl Project {
             initial_variables: BTreeMap::new(),
             system_bindings,
             action_bindings,
+            script_translations: BTreeMap::new(),
             chapters: vec![first_chapter],
         }
     }

@@ -84,6 +84,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private string _activeFragmentId = "frag-main";
     private string _blockSearchQuery = string.Empty;
     private readonly List<BlockListItem> _allFragmentBlocks = [];
+    private readonly Dictionary<string, Dictionary<string, string>> _scriptTranslations = [];
     private string _activeAssetCategory = "all";
     private readonly List<AssetTileItem> _allProjectAssets = [];
     private double _previewZoom = 1.0;
@@ -371,6 +372,11 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public string InspectorTextFieldLabel =>
+        ActiveLocale == "zh-CN"
+            ? this["inspector.field.text"]
+            : $"{this["inspector.field.text"]} [{ActiveLocale}]";
+
     public void SwitchLocale(string localeCode)
     {
         DispatchAndRefresh(new { cmd = "set_locale", locale = localeCode }, reloadList: true);
@@ -378,6 +384,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         Notify(nameof(WindowTitle));
         Notify(nameof(ActiveLocale));
         Notify(nameof(BlockCountLabel));
+        Notify(nameof(InspectorTextFieldLabel));
         NotifyAssetCategoryBindings();
     }
 
@@ -632,6 +639,16 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         }
 
         string id = _selectedBlock.BlockId;
+        bool isTextBlock = _selectedBlock.BlockKind is ("dialogue" or "narration" or "floatingText");
+        // 非默认语言下编辑台词/旁白/浮字时，写入当前语言译文表（不覆盖默认原文；清空则回退默认原文）
+        if (isTextBlock && ActiveLocale != "zh-CN")
+        {
+            DispatchAndRefresh(
+                new { cmd = "set_block_translation", key = id, locale = ActiveLocale, text = _editPrimaryText },
+                reloadList: true);
+            return;
+        }
+
         object? replacement = _selectedBlock.BlockKind switch
         {
             "dialogue" => new { type = "dialogue", id, speaker = _editSecondaryText, text = _editPrimaryText },
@@ -1152,7 +1169,30 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
 
         Blocks.Clear();
         Fragments.Clear();
-        JsonElement chapters = root.GetProperty("project").GetProperty("chapters");
+        _scriptTranslations.Clear();
+        JsonElement projEl = root.GetProperty("project");
+        if (projEl.TryGetProperty("script_translations", out JsonElement transRoot)
+            && transRoot.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty locProp in transRoot.EnumerateObject())
+            {
+                if (locProp.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+                Dictionary<string, string> locMap = [];
+                foreach (JsonProperty entry in locProp.Value.EnumerateObject())
+                {
+                    if (entry.Value.ValueKind == JsonValueKind.String)
+                    {
+                        locMap[entry.Name] = entry.Value.GetString() ?? string.Empty;
+                    }
+                }
+                _scriptTranslations[locProp.Name] = locMap;
+            }
+        }
+
+        JsonElement chapters = projEl.GetProperty("chapters");
         if (chapters.GetArrayLength() > 0)
         {
             JsonElement firstChapter = chapters[0];
@@ -1534,7 +1574,17 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             _ => "#8C95A6",
         };
 
-        string primary = TryString(blk, "text")
+        string? rawText = TryString(blk, "text");
+        if (rawText is not null
+            && kind is ("dialogue" or "narration" or "floatingText")
+            && _scriptTranslations.TryGetValue(ActiveLocale, out Dictionary<string, string>? locTable)
+            && locTable.TryGetValue(id, out string? translated)
+            && !string.IsNullOrEmpty(translated))
+        {
+            rawText = translated;
+        }
+
+        string primary = rawText
             ?? TryString(blk, "background_uri")
             ?? TryString(blk, "portrait_uri")
             ?? TryString(blk, "audio_uri")

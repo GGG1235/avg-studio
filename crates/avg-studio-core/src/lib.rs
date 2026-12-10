@@ -232,6 +232,9 @@ impl StudioCore {
             }
             EditorCommand::SetLocale { locale } => {
                 self.i18n.set_locale(&locale)?;
+                if let Some(vm) = &mut self.preview_vm {
+                    vm.set_active_locale(&locale);
+                }
                 self.revision += 1;
                 StudioDeltaKind::LocaleChanged { locale }
             }
@@ -256,6 +259,23 @@ impl StudioCore {
                 StudioDeltaKind::PreviewUpdated {
                     stage,
                     outcome: None,
+                    rollback_depth,
+                }
+            }
+            EditorCommand::SetBlockTranslation { key, locale, text } => {
+                self.project.set_localized_text(&locale, &key, text);
+                let mut vm = StoryVm::new(Arc::new(self.project.clone()));
+                vm.set_active_locale(self.i18n.current_locale());
+                let outcome = vm
+                    .fast_forward_to_block(&BlockId(key.clone()))
+                    .unwrap_or_else(|_| vm.step());
+                let stage = Box::new(vm.stage().clone());
+                let rollback_depth = vm.rollback_len();
+                self.preview_vm = Some(vm);
+                self.revision += 1;
+                StudioDeltaKind::PreviewUpdated {
+                    stage,
+                    outcome: Some(outcome),
                     rollback_depth,
                 }
             }
@@ -481,6 +501,7 @@ impl StudioCore {
             }
             EditorCommand::StartPreviewFromStart => {
                 let mut vm = StoryVm::new(Arc::new(self.project.clone()));
+                vm.set_active_locale(self.i18n.current_locale());
                 let outcome = vm.step();
                 let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
@@ -494,6 +515,7 @@ impl StudioCore {
             }
             EditorCommand::StartPreviewAtBlock { block_id } => {
                 let mut vm = StoryVm::new(Arc::new(self.project.clone()));
+                vm.set_active_locale(self.i18n.current_locale());
                 let outcome = vm.fast_forward_to_block(&block_id)?;
                 let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
