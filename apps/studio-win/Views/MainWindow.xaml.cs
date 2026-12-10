@@ -192,6 +192,12 @@ public sealed partial class MainWindow : Window
 
     private void OnRunVramAuditClick(object sender, RoutedEventArgs e) => _store.RunPerformanceAudit();
 
+    private void OnCopyMcpConfigClick(object sender, RoutedEventArgs e)
+    {
+        string json = _store.BuildMcpClientConfigJson();
+        Clipboard.SetText(json);
+    }
+
     private void OnAnchorGridClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string payload })

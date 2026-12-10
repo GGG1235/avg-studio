@@ -169,5 +169,7 @@
   "flow.expand": "Expand Map",
   "flow.collapse": "Exit Fullscreen",
   "flow.reset_view": "Reset View",
-  "flow.pan_zoom_hint": "Wheel to zoom · Drag to pan · Click node to jump"
+  "flow.pan_zoom_hint": "Wheel to zoom · Drag to pan · Click node to jump",
+  "menu.tools.copy_mcp_config": "Copy External AI MCP Config",
+  "status.mcp_config_copied": "Copied MCP JSON config to clipboard"
 }

@@ -200,6 +200,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "avg-mcp-server"
+version = "0.1.0"
+dependencies = [
+ "avg-ai",
+ "avg-schema",
+ "avg-studio-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "avg-player-desktop"
 version = "0.1.0"
 dependencies = [

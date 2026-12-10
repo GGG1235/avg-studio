@@ -107,6 +107,8 @@
               <Separator />
               <MenuItem Header="{Binding [menu.tools.add_db_item]}" Click="OnAddDbItemClick" />
               <MenuItem Header="{Binding [menu.tools.run_vram_audit]}" Click="OnRunVramAuditClick" />
+              <Separator />
+              <MenuItem Header="{Binding [menu.tools.copy_mcp_config]}" Click="OnCopyMcpConfigClick" />
             </MenuItem>
             <MenuItem Header="{Binding [menu.preview]}">
               <MenuItem Header="{Binding [menu.preview.play_from_start]}" Click="OnPlayFromStartClick" />

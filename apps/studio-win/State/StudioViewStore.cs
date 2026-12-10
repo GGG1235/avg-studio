@@ -65,6 +65,9 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private int _undoCount;
     private int _redoCount;
     private string? _currentProjectFilePath;
+    private FileSystemWatcher? _projectWatcher;
+    private DateTime _lastSelfSaveUtc = DateTime.MinValue;
+    private DateTime _lastExternalReloadUtc = DateTime.MinValue;
     private BlockListItem? _selectedBlock;
     private string _editPrimaryText = string.Empty;
     private string _editSecondaryText = string.Empty;
@@ -86,6 +89,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         _handle = AvgFfiNative.Create();
         TryAutoLoadBundledShowcase();
         ReloadFromCoreSnapshot();
+        StartWatchingCurrentProject();
     }
 
     /// <summary>
@@ -317,12 +321,112 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         _currentProjectFilePath = filePath;
         _statusBanner = string.Empty;
         DispatchAndRefresh(new { cmd = "open_project_file", path = filePath }, reloadList: true);
+        StartWatchingCurrentProject();
     }
 
     public void SaveProjectToDisk(string filePath)
     {
         _currentProjectFilePath = filePath;
+        _lastSelfSaveUtc = DateTime.UtcNow;
         DispatchAndRefresh(new { cmd = "save_project_file", path = filePath }, reloadList: false);
+        StartWatchingCurrentProject();
+    }
+
+    /// <summary>
+    /// 生成可供 Claude Desktop / Cursor / Codex / Antigravity 直接粘贴使用的标准 MCP JSON 配置。
+    /// </summary>
+    public string BuildMcpClientConfigJson()
+    {
+        string exePath = ResolveMcpServerExecutablePath();
+        List<string> argsList = [];
+        if (!string.IsNullOrEmpty(_currentProjectFilePath))
+        {
+            argsList.Add("--project");
+            argsList.Add(_currentProjectFilePath);
+        }
+
+        var config = new
+        {
+            mcpServers = new Dictionary<string, object>
+            {
+                ["avg-studio"] = new
+                {
+                    command = exePath,
+                    args = argsList
+                }
+            }
+        };
+        _statusBanner = this["status.mcp_config_copied"];
+        Notify(nameof(StatusText));
+        return JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static string ResolveMcpServerExecutablePath()
+    {
+        string? dir = AppContext.BaseDirectory;
+        for (int depth = 0; depth < 7 && !string.IsNullOrEmpty(dir); depth++)
+        {
+            string releaseExe = Path.Combine(dir, "target", "release", "avg-mcp-server.exe");
+            string debugExe = Path.Combine(dir, "target", "debug", "avg-mcp-server.exe");
+            if (File.Exists(releaseExe))
+            {
+                return releaseExe;
+            }
+            if (File.Exists(debugExe))
+            {
+                return debugExe;
+            }
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+        return "avg-mcp-server.exe";
+    }
+
+    /// <summary>
+    /// 监听当前工程 `project.json` 的外部写入（例如外部 AI 通过 MCP 修改剧本），自动在 UI 线程热重载。
+    /// </summary>
+    private void StartWatchingCurrentProject()
+    {
+        _projectWatcher?.Dispose();
+        _projectWatcher = null;
+        if (string.IsNullOrEmpty(_currentProjectFilePath) || !File.Exists(_currentProjectFilePath))
+        {
+            return;
+        }
+        string? dir = Path.GetDirectoryName(_currentProjectFilePath);
+        string file = Path.GetFileName(_currentProjectFilePath);
+        if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(file))
+        {
+            return;
+        }
+
+        var watcher = new FileSystemWatcher(dir, file)
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size,
+            EnableRaisingEvents = true
+        };
+        watcher.Changed += OnExternalProjectFileChanged;
+        _projectWatcher = watcher;
+    }
+
+    private void OnExternalProjectFileChanged(object sender, FileSystemEventArgs e)
+    {
+        DateTime now = DateTime.UtcNow;
+        if ((now - _lastSelfSaveUtc).TotalMilliseconds < 600
+            || (now - _lastExternalReloadUtc).TotalMilliseconds < 250)
+        {
+            return;
+        }
+        _lastExternalReloadUtc = now;
+
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (!string.IsNullOrEmpty(_currentProjectFilePath) && File.Exists(_currentProjectFilePath))
+            {
+                DispatchAndRefresh(
+                    new { cmd = "open_project_file", path = _currentProjectFilePath },
+                    reloadList: true);
+            }
+        });
     }
 
     public void ExportStandalonePackage(string outputDir, string target = "windows_desktop")
@@ -690,6 +794,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
+        _projectWatcher?.Dispose();
+        _projectWatcher = null;
         if (_handle != nint.Zero)
         {
             AvgFfiNative.DetachViewport(_handle);
