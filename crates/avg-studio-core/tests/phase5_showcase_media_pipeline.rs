@@ -186,3 +186,98 @@ fn starlight_atelier_covers_full_editor_features_and_both_conditional_endings() 
         assert_eq!(rgba.len(), 320 * 180 * 4);
     }
 }
+
+#[test]
+fn white_night_lighthouse_covers_2d_gif_25d_3d_and_multilingual_script() {
+    let demo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("locate workspace root")
+        .join("examples")
+        .join("white-night-lighthouse");
+    let raw_json = fs::read_to_string(demo_dir.join("project.json"))
+        .expect("read white-night-lighthouse project.json");
+    let project = parse_project_json(&raw_json).expect("valid demo project");
+    let audit = audit_project_performance(&project, Some(&demo_dir));
+    assert!(audit.within_vram_sla);
+    assert!(
+        audit.missing_assets.is_empty(),
+        "missing demo assets: {:?}",
+        audit.missing_assets
+    );
+
+    let shared = Arc::new(project);
+    let mut vm = StoryVm::new(Arc::clone(&shared));
+    vm.set_active_locale("ja-JP");
+
+    let _ = vm.step(); // blk_dlg_mio_1
+    assert!(vm.stage().stage_3d_perspective > 0.0);
+    assert_eq!(vm.stage().portraits.len(), 2);
+    let dlg1 = vm
+        .stage()
+        .dialogue
+        .as_ref()
+        .map(|d| d.text.as_str())
+        .unwrap_or("");
+    assert!(
+        dlg1.contains("アトリエ"),
+        "expected ja-JP line, got: {dlg1}"
+    );
+
+    let _ = vm.step(); // blk_dlg_ren_1
+    let _ = vm.step(); // calls frag_sub_prism_inspect -> pauses at blk_nar_prism3d (3D GLB!)
+    let scene3d = vm
+        .stage()
+        .active_3d_scene
+        .as_ref()
+        .expect("3D GLB scene should be active inside sub_prism_3d");
+    assert_eq!(scene3d.model_uri, "assets/3d/chrono_prism.glb");
+
+    // 切回德语并推进至分支选择，验证 3D 子片段返回后进入电影黑边旁白再进入分支
+    vm.set_active_locale("de-DE");
+    let _ = vm.step(); // blk_nar_choice
+    let _ = vm.step(); // blk_branch_main
+    assert_eq!(vm.stage().active_choices.len(), 2);
+    assert!(
+        vm.stage().active_choices[0]
+            .label
+            .contains("3D-Chrono-Prisma")
+    );
+
+    // 选分支 0 进入动态 GIF 灯塔光束 + If 真结局（NVL）
+    let _ = vm.choose_branch(0).expect("choose branch 0");
+    assert_eq!(
+        vm.stage().background_uri.as_deref(),
+        Some("assets/bg/lighthouse_beacon.gif")
+    );
+    let _ = vm.step(); // frag_ending_true -> blk_perf_finale (PlayingPerformance)
+    let _ = vm.tick_performance(350);
+    let _ = vm.step(); // blk_nar_end_true
+    let end_text = vm
+        .stage()
+        .dialogue
+        .as_ref()
+        .map(|d| d.text.as_str())
+        .unwrap_or("");
+    assert!(end_text.contains("Chrono-Prisma"), "got: {end_text}");
+
+    // 验证无头 GPU 可真实加载本 Demo 的 PNG、GIF 与 .glb 3D 模型
+    if let Ok(mut renderer) = StageGpuRenderer::new_headless(320, 180) {
+        for rel in [
+            "assets/bg/workshop_sunset.png",
+            "assets/bg/lighthouse_beacon.gif",
+            "assets/characters/mio_smile.png",
+        ] {
+            let bytes = fs::read(demo_dir.join(rel)).expect("read demo 2d/gif asset");
+            renderer
+                .upload_image_bytes(rel, &bytes)
+                .expect("upload 2d/gif");
+        }
+        let glb = fs::read(demo_dir.join("assets/3d/chrono_prism.glb")).expect("read glb");
+        renderer
+            .upload_gltf_bytes("assets/3d/chrono_prism.glb", &glb)
+            .expect("upload glb");
+        let rgba = renderer.render_headless_rgba(vm.stage());
+        assert_eq!(rgba.len(), 320 * 180 * 4);
+    }
+}

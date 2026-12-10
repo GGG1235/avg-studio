@@ -146,7 +146,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         string? dir = AppContext.BaseDirectory;
         for (int depth = 0; depth < 7 && !string.IsNullOrEmpty(dir); depth++)
         {
-            foreach (string slug in new[] { "starlight-atelier", "showcase-galgame" })
+            foreach (string slug in new[] { "white-night-lighthouse", "starlight-atelier", "showcase-galgame" })
             {
                 string candidate = Path.Combine(dir, "examples", slug, "project.json");
                 if (File.Exists(candidate) && seen.Add(candidate))

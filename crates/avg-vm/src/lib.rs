@@ -886,11 +886,10 @@ impl StoryVm {
                 persistent_global,
                 ..
             } => {
+                Arc::make_mut(&mut self.variables).insert(variable_key.clone(), value.clone());
                 if *persistent_global {
                     self.global_variables
                         .insert(variable_key.clone(), value.clone());
-                } else {
-                    Arc::make_mut(&mut self.variables).insert(variable_key.clone(), value.clone());
                 }
                 None
             }

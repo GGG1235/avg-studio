@@ -1,0 +1,542 @@
+{
+  "id": "white-night-lighthouse",
+  "name": "白夜灯塔 / White Night Lighthouse",
+  "resolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "active_theme": "modern-minimal",
+  "ui_skin": {
+    "accent_hex": "#38BDF8",
+    "dialogue_bg_hex": "#0F172A",
+    "text_hex": "#F8FAFC",
+    "dialogue_opacity": 0.88,
+    "corner_radius_px": 14.0,
+    "show_hud_toolbar": true
+  },
+  "steam": {
+    "enabled": true,
+    "app_id": 480,
+    "cloud_saves": true,
+    "overlay_auto_pause": true,
+    "screenshots": true
+  },
+  "initial_variables": {
+    "prism_aligned": false,
+    "affinity_mio": 1
+  },
+  "system_bindings": {},
+  "action_bindings": {},
+  "script_translations": {
+    "en-US": {
+      "blk_ft_prologue": "Prologue · Dusk at White Night Lighthouse",
+      "blk_dlg_mio_1": "Welcome to the cliffside workshop, Ren. The sunset is reflecting off the prism shelves.",
+      "blk_dlg_ren_1": "So this is the lighthouse's core lens... Let's inspect the crystal assembly first.",
+      "blk_nar_choice": "With the inspection complete, dusk settles over the harbor. How should we proceed?",
+      "blk_branch_main#opt0": "Calibrate the 3D Chrono Prism at the workbench (True End Route)",
+      "blk_branch_main#opt1": "Climb to the starry observation deck and send a lantern signal",
+      "blk_ft_prism3d": "Core Inspection · 3D Chrono Prism",
+      "blk_nar_prism3d": "The faceted crystal floats in steady alignment, refracting amber and cyan light.",
+      "blk_dlg_mio_repair": "Look! The lighthouse beam is sweeping across the sea again—we did it!",
+      "blk_dlg_ren_signal": "The stars are bright tonight, Mio. Let's finish calibrating the prism at dawn.",
+      "blk_ft_end_true": "TRUE END · Starlight Across the White Night",
+      "blk_nar_end_true": "As the Chrono Prism hums in harmony, a golden beam pierces the night mist, guiding every ship home.",
+      "blk_ft_end_quiet": "NORMAL END · Dawn Over the Sea Mist",
+      "blk_nar_end_quiet": "Beneath the gentle Milky Way, the sea breeze carries a quiet promise for tomorrow."
+    },
+    "ja-JP": {
+      "blk_ft_prologue": "序章 · 白夜灯台の黄昏",
+      "blk_dlg_mio_1": "海崖のアトリエへようこそ、レン。夕陽がプリズムの棚に反射してきれいだね。",
+      "blk_dlg_ren_1": "これが灯台のコアレンズか……まずは結晶ユニットを詳しく調べてみよう。",
+      "blk_nar_choice": "点検が終わり、港に夕闇が降りてきた。次はどちらへ向かおうか？",
+      "blk_branch_main#opt0": "作業台で 3D クロノプリズムを調整する（トゥルーエンドへ）",
+      "blk_branch_main#opt1": "星空の展望デッキへ上がり、合図の灯りを掲げる",
+      "blk_ft_prism3d": "コア点検 · 3D クロノプリズム",
+      "blk_nar_prism3d": "八面体の水晶プリズムが静かに回転し、琥珀と蒼の光を放っている。",
+      "blk_dlg_mio_repair": "見て！灯台の光条がまた海を照らし始めたよ——やったね！",
+      "blk_dlg_ren_signal": "今夜は星がきれいだね、ミオ。夜明けにまたプリズムの調整を続けよう。",
+      "blk_ft_end_true": "TRUE END · 白夜を越える星光",
+      "blk_nar_end_true": "クロノプリズムが澄んだ音色で共鳴し、黄金の光柱が夜霧を貫いてすべての船を導いた。",
+      "blk_ft_end_quiet": "NORMAL END · 海霧の夜明け",
+      "blk_nar_end_quiet": "穏やかな天の川の下、潮風が明日への静かな約束を運んでくる。"
+    },
+    "de-DE": {
+      "blk_ft_prologue": "Prolog · Abenddämmerung am Weißen Leuchtturm",
+      "blk_dlg_mio_1": "Willkommen in der Klippen-Werkstatt, Ren. Das Abendrot spiegelt sich in den Prismenregalen.",
+      "blk_dlg_ren_1": "Das ist also die Kernlinse des Leuchtturms… Sehen wir uns zuerst den Kristall genauer an.",
+      "blk_nar_choice": "Nach der Prüfung senkt sich die Dämmerung über den Hafen. Wie sollen wir vorgehen?",
+      "blk_branch_main#opt0": "Das 3D-Chrono-Prisma an der Werkbank kalibrieren (True-End-Route)",
+      "blk_branch_main#opt1": "Auf die Sternenplattform steigen und ein Lichtsignal senden",
+      "blk_ft_prism3d": "Kernprüfung · 3D-Chrono-Prisma",
+      "blk_nar_prism3d": "Der facettierte Kristall schwebt ruhig im Raum und bricht bernsteinfarbenes und cyanblaues Licht.",
+      "blk_dlg_mio_repair": "Schau! Der Lichtstrahl des Leuchtturms streift wieder über das Meer – wir haben es geschafft!",
+      "blk_dlg_ren_signal": "Die Sterne leuchten heute hell, Mio. Bei Tagesanbruch kalibrieren wir das Prisma fertig.",
+      "blk_ft_end_true": "TRUE END · Sternenlicht über der Weißen Nacht",
+      "blk_nar_end_true": "Als das Chrono-Prisma im Einklang summt, durchdringt ein goldener Strahl den Nachtnebel.",
+      "blk_ft_end_quiet": "NORMAL END · Morgendämmerung im Seenebel",
+      "blk_nar_end_quiet": "Unter der Milchstraße trägt die Meeresbrise ein stilles Versprechen für den morgigen Tag."
+    }
+  },
+  "chapters": [
+    {
+      "id": "ch_01_lighthouse",
+      "name": "白夜灯塔",
+      "fragments": [
+        {
+          "id": "frag_main",
+          "name": "main",
+          "blocks": [
+            {
+              "type": "comment",
+              "id": "blk_comment_demo",
+              "note": "全功能综合演示：2D CG + 2.5D视差 + 动态GIF + 实时3D GLB + 透明双立绘 + 滤镜 + 子片段 + 条件分支 + 跨周目变量 + NVL"
+            },
+            {
+              "type": "scene",
+              "id": "blk_scene_workshop",
+              "scene_id": "workshop_sunset",
+              "background_uri": "assets/bg/workshop_sunset.png",
+              "parallax_layers": [
+                {
+                  "layer_id": "sea_mist",
+                  "image_uri": "assets/bg/mist_parallax.png",
+                  "parallax_factor": 0.8,
+                  "z_order": 1
+                }
+              ],
+              "mouse_parallax_amplitude": 16.0,
+              "auto_add_to_gallery": true,
+              "transition": { "mode": "dissolve" },
+              "transition_ms": 600
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_dusk",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_dusk_harbor.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_chime",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_chime.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "particle",
+              "id": "blk_part_dust",
+              "enabled": true,
+              "preset": "dust_motes",
+              "intensity": 0.55
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_prologue",
+              "text": "序章 · 白夜灯塔的黄昏",
+              "x_percent": 50.0,
+              "y_percent": 13.0,
+              "duration_ms": 2000
+            },
+            {
+              "type": "portraitStyleRule",
+              "id": "blk_focus_rule",
+              "highlight_active_speaker": true,
+              "inactive_dim_factor": 0.65
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_mio_enter",
+              "character_id": "mio",
+              "portrait_uri": "assets/characters/mio_calm.png",
+              "anchor": "middle_left",
+              "x_percent": 29.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_ren_enter",
+              "character_id": "ren",
+              "portrait_uri": "assets/characters/ren_calm.png",
+              "anchor": "middle_right",
+              "x_percent": 71.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_mio_1",
+              "speaker": "mio",
+              "portrait_id": "mio",
+              "text": "欢迎来到海崖工坊，莲。夕阳正把架子上的棱镜照得闪闪发光呢。",
+              "voice_uri": "assets/audio/voice_mio.wav"
+            },
+            {
+              "type": "animateSprite",
+              "id": "blk_anim_ren_nod",
+              "character_id": "ren",
+              "preset": "nod",
+              "duration_ms": 400
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_ren_1",
+              "speaker": "ren",
+              "portrait_id": "ren",
+              "text": "这就是灯塔的核心透镜吗……先用检视仪看看晶体内部的结构吧。",
+              "voice_uri": "assets/audio/voice_ren.wav"
+            },
+            {
+              "type": "camera",
+              "id": "blk_cam_warm",
+              "offset_x": 0.0,
+              "offset_y": 0.0,
+              "zoom": 1.08,
+              "filters": {
+                "vignette": 0.25,
+                "bloom": 0.22,
+                "saturation": 1.12,
+                "temperature": 0.16
+              },
+              "easing": "ease_out",
+              "duration_ms": 500
+            },
+            {
+              "type": "callFragment",
+              "id": "blk_call_prism_inspect",
+              "target_fragment_id": "frag_sub_prism_inspect"
+            },
+            {
+              "type": "resetCamera",
+              "id": "blk_cam_reset",
+              "duration_ms": 400
+            },
+            {
+              "type": "curtain",
+              "id": "blk_curtain_on",
+              "closed": true,
+              "mode": "cinematic_letterbox",
+              "color_hex": "#05070C",
+              "duration_ms": 350
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_style_cine",
+              "style": "cinematic_centered"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_choice",
+              "text": "检视完毕，海港的暮色渐渐深沉。接下来要如何行动？"
+            },
+            {
+              "type": "curtain",
+              "id": "blk_curtain_off",
+              "closed": false,
+              "mode": "cinematic_letterbox",
+              "color_hex": "#05070C",
+              "duration_ms": 350
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_style_adv",
+              "style": "bottom_adv"
+            },
+            {
+              "type": "branch",
+              "id": "blk_branch_main",
+              "options": [
+                {
+                  "label": "在工作台校准 3D 时隙棱镜（触发真结局）",
+                  "target_fragment_id": "frag_route_repair"
+                },
+                {
+                  "label": "先登上观星台，借助潮汐发出信号",
+                  "target_fragment_id": "frag_route_signal"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frag_sub_prism_inspect",
+          "name": "sub_prism_3d",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_scene_3d_prism",
+              "scene_id": "chrono_prism_3d",
+              "background_uri": "assets/3d/chrono_prism.glb",
+              "mouse_parallax_amplitude": 12.0,
+              "transition": { "mode": "iris_circle" },
+              "transition_ms": 450
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_prism_3d",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_prism.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "particle",
+              "id": "blk_part_fireflies_3d",
+              "enabled": true,
+              "preset": "fireflies",
+              "intensity": 0.72
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_prism3d",
+              "text": "核心检视 · 3D 时隙棱镜",
+              "x_percent": 50.0,
+              "y_percent": 14.0,
+              "duration_ms": 1800
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_prism3d",
+              "text": "八面体水晶棱镜在空间中缓缓旋转，折射出琥珀与青蓝交织的微光。（移动鼠标可观察 3D 视差）"
+            },
+            {
+              "type": "wait",
+              "id": "blk_wait_prism",
+              "duration_ms": 300,
+              "policy": "fixed_duration"
+            },
+            {
+              "type": "scene",
+              "id": "blk_scene_back_workshop",
+              "scene_id": "workshop_sunset",
+              "background_uri": "assets/bg/workshop_sunset.png",
+              "mouse_parallax_amplitude": 16.0,
+              "transition": { "mode": "dissolve" },
+              "transition_ms": 450
+            }
+          ]
+        },
+        {
+          "id": "frag_route_repair",
+          "name": "route_repair_gif",
+          "blocks": [
+            {
+              "type": "setVar",
+              "id": "blk_set_aligned",
+              "variable_key": "prism_aligned",
+              "value": true,
+              "persistent_global": true
+            },
+            {
+              "type": "scene",
+              "id": "blk_scene_beacon_gif",
+              "scene_id": "lighthouse_beacon",
+              "background_uri": "assets/bg/lighthouse_beacon.gif",
+              "transition": { "mode": "wipe_left" },
+              "transition_ms": 500
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_starlit",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_starlit_tower.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_mio_smile",
+              "character_id": "mio",
+              "portrait_uri": "assets/characters/mio_smile.png",
+              "anchor": "center",
+              "x_percent": 50.0,
+              "y_percent": 58.0,
+              "scale": 1.05
+            },
+            {
+              "type": "removeCharacter",
+              "id": "blk_ren_leave_1",
+              "character_id": "ren",
+              "fade_ms": 300
+            },
+            {
+              "type": "animateSprite",
+              "id": "blk_anim_mio_jump",
+              "character_id": "mio",
+              "preset": "jump",
+              "duration_ms": 450
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_mio_repair",
+              "speaker": "mio",
+              "portrait_id": "mio",
+              "text": "快看！灯塔的金色光束重新扫过海面了——我们成功了！",
+              "voice_uri": "assets/audio/voice_mio.wav"
+            },
+            {
+              "type": "if",
+              "id": "blk_if_true_end",
+              "variable_key": "prism_aligned",
+              "op": "eq",
+              "expected": true,
+              "then_blocks": [
+                {
+                  "type": "callFragment",
+                  "id": "blk_go_true",
+                  "target_fragment_id": "frag_ending_true"
+                }
+              ],
+              "else_blocks": [
+                {
+                  "type": "callFragment",
+                  "id": "blk_go_quiet_fb",
+                  "target_fragment_id": "frag_ending_quiet"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frag_route_signal",
+          "name": "route_observatory",
+          "blocks": [
+            {
+              "type": "setVar",
+              "id": "blk_set_unaligned",
+              "variable_key": "prism_aligned",
+              "value": false,
+              "persistent_global": false
+            },
+            {
+              "type": "scene",
+              "id": "blk_scene_observatory",
+              "scene_id": "observatory_midnight",
+              "background_uri": "assets/bg/observatory_midnight.png",
+              "mouse_parallax_amplitude": 20.0,
+              "auto_add_to_gallery": true,
+              "transition": { "mode": "page_curl" },
+              "transition_ms": 700
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_starlit_2",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_starlit_tower.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "particle",
+              "id": "blk_part_snow",
+              "enabled": true,
+              "preset": "snow",
+              "intensity": 0.45
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_ren_signal",
+              "speaker": "ren",
+              "portrait_id": "ren",
+              "text": "今晚的星空真明亮啊，澪。等天亮后我们再继续把棱镜校准完吧。",
+              "voice_uri": "assets/audio/voice_ren.wav"
+            },
+            {
+              "type": "callFragment",
+              "id": "blk_go_quiet",
+              "target_fragment_id": "frag_ending_quiet"
+            }
+          ]
+        },
+        {
+          "id": "frag_ending_true",
+          "name": "ending_true",
+          "blocks": [
+            {
+              "type": "scene",
+              "id": "blk_scene_true_end",
+              "scene_id": "observatory_midnight",
+              "background_uri": "assets/bg/observatory_midnight.png",
+              "mouse_parallax_amplitude": 18.0,
+              "transition": { "mode": "dissolve" },
+              "transition_ms": 600
+            },
+            {
+              "type": "performanceSegment",
+              "id": "blk_perf_finale",
+              "name": "prism_resonance",
+              "duration_ms": 300,
+              "keyframes": [
+                {
+                  "offset_ms": 0,
+                  "action": {
+                    "type": "sound",
+                    "id": "blk_kf_sfx",
+                    "channel": "se",
+                    "audio_uri": "assets/audio/sfx_prism.wav",
+                    "loop_playback": false
+                  }
+                }
+              ]
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_ft_end_true",
+              "text": "TRUE END · 跨越白夜的星光",
+              "x_percent": 50.0,
+              "y_percent": 15.0,
+              "duration_ms": 2600
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_style_nvl",
+              "style": "full_screen_nvl"
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_end_true",
+              "text": "时隙棱镜发出清澈的共鸣，金色光柱穿透海雾照亮整片白夜海湾，为每一艘归航的船只指引方向。"
+            },
+            {
+              "type": "stopSound",
+              "id": "blk_stop_bgm_true",
+              "channel": "bgm",
+              "fade_out_ms": 600
+            },
+            {
+              "type": "returnToEntry",
+              "id": "blk_ret_true"
+            }
+          ]
+        },
+        {
+          "id": "frag_ending_quiet",
+          "name": "ending_quiet",
+          "blocks": [
+            {
+              "type": "floatingText",
+              "id": "blk_ft_end_quiet",
+              "text": "NORMAL END · 海雾黎明",
+              "x_percent": 50.0,
+              "y_percent": 15.0,
+              "duration_ms": 2200
+            },
+            {
+              "type": "narration",
+              "id": "blk_nar_end_quiet",
+              "text": "在温柔的银河之下，海风带来了关于明日的安静约定。"
+            },
+            {
+              "type": "stopSound",
+              "id": "blk_stop_bgm_quiet",
+              "channel": "bgm",
+              "fade_out_ms": 600
+            },
+            {
+              "type": "returnToEntry",
+              "id": "blk_ret_quiet"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
