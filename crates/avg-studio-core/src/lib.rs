@@ -244,6 +244,21 @@ impl StudioCore {
                 self.revision += 1;
                 StudioDeltaKind::ThemeChanged { theme }
             }
+            EditorCommand::UpdateInGameUiSkin { skin } => {
+                self.project.ui_skin = skin.clone();
+                if let Some(vm) = &mut self.preview_vm {
+                    vm.stage_mut().ui_skin = skin.clone();
+                }
+                self.fallback_stage.ui_skin = skin;
+                let stage = Box::new(self.active_stage().clone());
+                let rollback_depth = self.preview_vm.as_ref().map_or(0, StoryVm::rollback_len);
+                self.revision += 1;
+                StudioDeltaKind::PreviewUpdated {
+                    stage,
+                    outcome: None,
+                    rollback_depth,
+                }
+            }
             EditorCommand::InsertBlock {
                 chapter_id,
                 fragment_id,

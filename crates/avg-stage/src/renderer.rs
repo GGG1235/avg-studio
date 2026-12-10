@@ -583,87 +583,104 @@ impl StageGpuRenderer {
             }
         }
 
-        // 4.5 画面漂浮文字演出（章节标题、地点字幕等）
-        for ft in &state.floating_texts {
-            let fx = (ft.x_percent / 100.0) * w - 180.0;
-            let fy = (ft.y_percent / 100.0) * h - 22.0;
-            self.push_quad(
-                [fx.max(12.0), fy.max(12.0), 360.0, 44.0],
-                [0.0, 0.0, 0.0, 0.0],
-                [0.08, 0.09, 0.13, 0.78],
-                0.0,
-            );
-            self.typography.shape_ephemeral_into(
-                &ft.text,
-                (fx + 18.0).max(24.0),
-                (fy + 8.0).max(18.0),
-                324,
-                &mut self.ephemeral_glyphs_scratch,
-            );
-            let glyph_start = self.instance_scratch.len() as u32;
-            for &g in &self.ephemeral_glyphs_scratch {
-                if self.instance_scratch.len() >= MAX_STAGE_QUADS {
-                    break;
-                }
-                self.instance_scratch.push(QuadInstance {
-                    rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
-                    uv_rect: [g.u0, g.v0, g.u_width, g.v_height],
-                    color: [0.98, 0.96, 0.90, 1.0],
-                    mode: 1.0,
-                });
+        // 4.5 画面漂浮文字演出（圆角毛玻璃章节标题、地点字幕等）
+        let skin = &state.ui_skin;
+        let accent_rgb = parse_hex_rgb(&skin.accent_hex, [0.95, 0.36, 0.40]);
+        let dlg_bg_rgb = parse_hex_rgb(&skin.dialogue_bg_hex, [0.06, 0.07, 0.10]);
+        let dlg_text_rgb = parse_hex_rgb(&skin.text_hex, [0.96, 0.97, 0.98]);
+        let corner_r = skin.corner_radius_px.clamp(0.0, 28.0);
+        let dlg_alpha = skin.dialogue_opacity.clamp(0.25, 1.0);
+
+        if !state.ui_hidden {
+            for ft in &state.floating_texts {
+                let fx = (ft.x_percent / 100.0) * w - 180.0;
+                let fy = (ft.y_percent / 100.0) * h - 22.0;
+                self.push_glass_panel(
+                    [fx.max(12.0), fy.max(12.0), 360.0, 44.0],
+                    (corner_r * 0.75).max(8.0),
+                    0.22,
+                    [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.80],
+                );
+                self.push_ephemeral_text(
+                    &ft.text,
+                    (fx + 20.0).max(26.0),
+                    (fy + 8.0).max(18.0),
+                    320,
+                    [0.98, 0.96, 0.92, 1.0],
+                );
             }
-            let glyph_end = self.instance_scratch.len() as u32;
-            self.record_atlas_range(glyph_start, glyph_end);
         }
 
-        // 5. Visual UI 主题化对话框（在演出段隐藏态或玩家主动按 H/右键隐藏 UI 时关闭）
+        // 5. Visual UI 圆角毛玻璃对话框 + 独立悬浮角色名牌胶囊 + 呼吸推进指示光点
         let hide_hud = state.ui_hidden
             || state
                 .active_performance
                 .as_ref()
                 .is_some_and(|seg| !seg.paused);
         if !hide_hud && let Some(dlg) = &state.dialogue {
-            let (box_color, text_color) = state.active_theme.stage_palette();
             let (box_x, box_y, box_w, box_h) = compute_dialogue_rect(state.dialogue_style, w, h);
-            self.push_quad(
+            let text_color = [dlg_text_rgb[0], dlg_text_rgb[1], dlg_text_rgb[2], 1.0];
+
+            self.push_glass_panel(
                 [box_x, box_y, box_w, box_h],
-                [0.0, 0.0, 0.0, 0.0],
-                box_color,
-                0.0,
+                corner_r,
+                0.24,
+                [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], dlg_alpha],
             );
-            // 顶部珊瑚红细高光条，增强现代视觉小说对话框层次感
+            let inset = (corner_r * 0.75).max(8.0);
             self.push_quad(
-                [box_x, box_y, box_w, 3.0],
+                [
+                    box_x + inset,
+                    box_y + 1.0,
+                    (box_w - inset * 2.0).max(16.0),
+                    2.5,
+                ],
                 [0.0, 0.0, 0.0, 0.0],
-                [0.95, 0.36, 0.40, 0.92],
+                [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.90],
                 0.0,
             );
 
-            self.display_line_scratch.clear();
+            // 独立悬浮角色名牌胶囊
             if let Some(spk) = &dlg.speaker
                 && !spk.is_empty()
             {
-                let _ = write!(&mut self.display_line_scratch, "[{spk}] ");
+                let plate_w = ((spk.chars().count() as f32) * 20.0 + 44.0).clamp(104.0, 260.0);
+                let plate_h = 36.0;
+                let plate_x = box_x + 18.0;
+                let plate_y = (box_y - plate_h + 6.0).max(8.0);
+                self.push_glass_panel(
+                    [plate_x, plate_y, plate_w, plate_h],
+                    (corner_r * 0.65).clamp(6.0, 14.0),
+                    0.30,
+                    [
+                        accent_rgb[0] * 0.85,
+                        accent_rgb[1] * 0.85,
+                        accent_rgb[2] * 0.85,
+                        0.94,
+                    ],
+                );
+                self.push_ephemeral_text(
+                    spk,
+                    plate_x + 18.0,
+                    plate_y + 4.0,
+                    (plate_w - 28.0).max(36.0) as u32,
+                    [1.0, 1.0, 1.0, 1.0],
+                );
             }
+
+            self.display_line_scratch.clear();
             self.display_line_scratch.push_str(&dlg.text);
 
-            let text_pad = 24.0;
+            let text_pad_x = 28.0;
+            let text_pad_y = 22.0;
             let shaped = self.typography.shape_or_reuse(
                 &self.display_line_scratch,
-                box_x + text_pad,
-                box_y + text_pad,
-                (box_w - text_pad * 2.0).max(32.0) as u32,
+                box_x + text_pad_x,
+                box_y + text_pad_y,
+                (box_w - text_pad_x * 2.0).max(32.0) as u32,
             );
 
-            let speaker_prefix_len = dlg.speaker.as_ref().map_or(0, |s| {
-                if s.is_empty() {
-                    0
-                } else {
-                    s.chars().count() + 3
-                }
-            });
-            let visible_limit = (speaker_prefix_len + dlg.revealed_glyphs).min(shaped.len());
-
+            let visible_limit = dlg.revealed_glyphs.min(shaped.len());
             let glyph_start = self.instance_scratch.len() as u32;
             for &g in shaped.iter().take(visible_limit) {
                 if self.instance_scratch.len() >= MAX_STAGE_QUADS {
@@ -678,38 +695,60 @@ impl StageGpuRenderer {
             }
             let glyph_end = self.instance_scratch.len() as u32;
             self.record_atlas_range(glyph_start, glyph_end);
+
+            let pulse = 0.45 + 0.55 * (0.5 + 0.5 * (time_sec * 4.2).sin());
+            self.push_quad(
+                [box_x + box_w - 28.0, box_y + box_h - 24.0, 10.0, 10.0],
+                [0.0, 0.0, 1.0, 1.0],
+                [accent_rgb[0], accent_rgb[1], accent_rgb[2], pulse],
+                2.0,
+            );
         }
 
-        // 6. 交互式分支选项卡片（支持鼠标悬停珊瑚红高亮与键盘数字键 1..9 快捷提示）
+        // 6. 交互式圆角毛玻璃分支选项卡片
         if !hide_hud && !state.active_choices.is_empty() {
             let rects = compute_choice_button_rects(state.active_choices.len(), w, h);
             for (idx, (choice, rect)) in state.active_choices.iter().zip(rects.iter()).enumerate() {
                 let is_hovered = state.hovered_choice == Some(idx) && choice.enabled;
                 let bg_rgba = if !choice.enabled {
-                    [0.12, 0.13, 0.16, 0.65]
+                    [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.55]
                 } else if is_hovered {
-                    [0.32, 0.14, 0.18, 0.96]
+                    [
+                        (dlg_bg_rgb[0] + accent_rgb[0] * 0.35).min(1.0),
+                        (dlg_bg_rgb[1] + accent_rgb[1] * 0.35).min(1.0),
+                        (dlg_bg_rgb[2] + accent_rgb[2] * 0.35).min(1.0),
+                        0.95,
+                    ]
                 } else {
-                    [0.10, 0.11, 0.15, 0.90]
-                };
-                let accent_rgba = if is_hovered {
-                    [1.0, 0.42, 0.46, 1.0]
-                } else {
-                    [0.88, 0.34, 0.38, 0.85]
+                    [
+                        dlg_bg_rgb[0],
+                        dlg_bg_rgb[1],
+                        dlg_bg_rgb[2],
+                        (dlg_alpha + 0.04).min(0.96),
+                    ]
                 };
                 let label_rgba = if choice.enabled {
-                    [0.96, 0.97, 0.99, 1.0]
+                    [dlg_text_rgb[0], dlg_text_rgb[1], dlg_text_rgb[2], 1.0]
                 } else {
                     [0.55, 0.58, 0.64, 0.85]
                 };
 
-                // 选项卡片底板 + 左侧强调色竖条
-                self.push_quad(*rect, [0.0, 0.0, 0.0, 0.0], bg_rgba, 0.0);
-                self.push_quad(
-                    [rect[0], rect[1], 5.0, rect[3]],
-                    [0.0, 0.0, 0.0, 0.0],
-                    accent_rgba,
-                    0.0,
+                self.push_glass_panel(
+                    *rect,
+                    (corner_r * 0.8).clamp(6.0, 18.0),
+                    if is_hovered { 0.36 } else { 0.20 },
+                    bg_rgba,
+                );
+                self.push_glass_panel(
+                    [rect[0] + 8.0, rect[1] + 10.0, 4.0, rect[3] - 20.0],
+                    2.0,
+                    0.15,
+                    [
+                        accent_rgb[0],
+                        accent_rgb[1],
+                        accent_rgb[2],
+                        if is_hovered { 1.0 } else { 0.82 },
+                    ],
                 );
 
                 self.display_line_scratch.clear();
@@ -719,33 +758,22 @@ impl StageGpuRenderer {
                     idx + 1,
                     choice.label
                 );
-                self.typography.shape_ephemeral_into(
-                    &self.display_line_scratch,
-                    rect[0] + 22.0,
+                let choice_text = self.display_line_scratch.clone();
+                self.push_ephemeral_text(
+                    &choice_text,
+                    rect[0] + 24.0,
                     rect[1] + 10.0,
-                    (rect[2] - 36.0).max(48.0) as u32,
-                    &mut self.ephemeral_glyphs_scratch,
+                    (rect[2] - 38.0).max(48.0) as u32,
+                    label_rgba,
                 );
-
-                let glyph_start = self.instance_scratch.len() as u32;
-                for &g in &self.ephemeral_glyphs_scratch {
-                    if self.instance_scratch.len() >= MAX_STAGE_QUADS {
-                        break;
-                    }
-                    self.instance_scratch.push(QuadInstance {
-                        rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
-                        uv_rect: [g.u0, g.v0, g.u_width, g.v_height],
-                        color: label_rgba,
-                        mode: 1.0,
-                    });
-                }
-                let glyph_end = self.instance_scratch.len() as u32;
-                self.record_atlas_range(glyph_start, glyph_end);
             }
         }
 
-        // 7. 播放器底部扁平毛玻璃快捷 HUD 工具条（自动 / 快进 / 暂停 / 隐藏 / 进度树 / 快存 / 快读）
-        if !hide_hud && let Some(hud) = &state.hud_overlay {
+        // 7. 播放器底部圆角毛玻璃快捷 HUD 工具条（可由 ui_skin.hud_visible 控制显隐）
+        if !hide_hud
+            && skin.hud_visible
+            && let Some(hud) = &state.hud_overlay
+        {
             let rects = compute_hud_button_rects(hud.labels.len(), w, h);
             for (idx, (label, rect)) in hud.labels.iter().zip(rects.iter()).enumerate() {
                 let is_active = (idx == 0 && hud.auto_active)
@@ -753,37 +781,55 @@ impl StageGpuRenderer {
                     || (idx == 2 && hud.paused);
                 let is_hovered = hud.hovered_button == Some(idx);
                 let bg_rgba = if is_active {
-                    [0.88, 0.34, 0.39, 0.92]
+                    [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.92]
                 } else if is_hovered {
-                    [0.24, 0.27, 0.35, 0.92]
+                    [
+                        (dlg_bg_rgb[0] + 0.14).min(1.0),
+                        (dlg_bg_rgb[1] + 0.15).min(1.0),
+                        (dlg_bg_rgb[2] + 0.18).min(1.0),
+                        0.90,
+                    ]
                 } else {
-                    [0.10, 0.11, 0.16, 0.78]
+                    [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.78]
                 };
-                self.push_quad(*rect, [0.0, 0.0, 0.0, 0.0], bg_rgba, 0.0);
+                self.push_glass_panel(
+                    *rect,
+                    (corner_r * 0.6).clamp(4.0, 12.0),
+                    if is_hovered { 0.30 } else { 0.18 },
+                    bg_rgba,
+                );
                 self.push_ephemeral_text(
                     label,
                     rect[0] + 10.0,
-                    rect[1] + 5.0,
+                    rect[1] + 4.0,
                     (rect[2] - 12.0).max(24.0) as u32,
-                    [0.96, 0.97, 0.99, 1.0],
+                    if is_active {
+                        [1.0, 1.0, 1.0, 1.0]
+                    } else {
+                        [dlg_text_rgb[0], dlg_text_rgb[1], dlg_text_rgb[2], 0.96]
+                    },
                 );
             }
 
-            // 暂停状态顶部悬浮提示徽标
             if hud.paused && !hud.paused_banner.is_empty() {
-                let bw = 320.0_f32.min(w * 0.7);
+                let bw = 340.0_f32.min(w * 0.7);
                 let bx = (w - bw) * 0.5;
-                self.push_quad(
-                    [bx, 22.0, bw, 40.0],
-                    [0.0, 0.0, 0.0, 0.0],
-                    [0.85, 0.28, 0.34, 0.92],
-                    0.0,
+                self.push_glass_panel(
+                    [bx, 22.0, bw, 42.0],
+                    12.0,
+                    0.30,
+                    [
+                        accent_rgb[0] * 0.9,
+                        accent_rgb[1] * 0.9,
+                        accent_rgb[2] * 0.9,
+                        0.94,
+                    ],
                 );
                 self.push_ephemeral_text(
                     &hud.paused_banner,
-                    bx + 18.0,
-                    28.0,
-                    (bw - 24.0).max(48.0) as u32,
+                    bx + 20.0,
+                    29.0,
+                    (bw - 28.0).max(48.0) as u32,
                     [1.0, 1.0, 1.0, 1.0],
                 );
             }
@@ -975,6 +1021,16 @@ impl StageGpuRenderer {
         self.record_atlas_range(glyph_start, glyph_end);
     }
 
+    fn push_glass_panel(
+        &mut self,
+        rect_px: [f32; 4],
+        radius_px: f32,
+        rim_strength: f32,
+        color: [f32; 4],
+    ) {
+        self.push_quad(rect_px, [radius_px, rim_strength, 0.0, 0.0], color, 4.0);
+    }
+
     fn push_quad(&mut self, rect_px: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], mode: f32) {
         if self.instance_scratch.len() < MAX_STAGE_QUADS {
             let idx = self.instance_scratch.len() as u32;
@@ -1142,6 +1198,27 @@ pub fn compute_choice_button_rects(option_count: usize, w: f32, h: f32) -> Vec<[
     (0..option_count)
         .map(|i| [start_x, start_y + (i as f32) * (btn_h + gap), btn_w, btn_h])
         .collect()
+}
+
+fn parse_hex_rgb(hex: &str, fallback: [f32; 3]) -> [f32; 3] {
+    let trimmed = hex.trim().trim_start_matches('#');
+    if trimmed.len() < 6 {
+        return fallback;
+    }
+    let Ok(r) = u8::from_str_radix(&trimmed[0..2], 16) else {
+        return fallback;
+    };
+    let Ok(g) = u8::from_str_radix(&trimmed[2..4], 16) else {
+        return fallback;
+    };
+    let Ok(b) = u8::from_str_radix(&trimmed[4..6], 16) else {
+        return fallback;
+    };
+    [
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+    ]
 }
 
 fn compute_dialogue_rect(style: DialogueStyleKind, w: f32, h: f32) -> (f32, f32, f32, f32) {

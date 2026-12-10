@@ -783,6 +783,58 @@
                 </ScrollViewer>
               </DockPanel>
             </TabItem>
+
+            <!-- Tab 5: 游戏内 UI 皮肤自定义（强调色、磨砂底色、透明度、圆角实时 GPU 预览并随工程保存） -->
+            <TabItem Header="{Binding [tab.ui_skin]}" Style="{StaticResource StudioTabItemStyle}">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4,10,4,0">
+                <StackPanel>
+                  <TextBlock Text="{Binding [skin.accent_label]}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,6" />
+                  <WrapPanel Margin="0,0,0,12">
+                    <Button Width="28" Height="28" Tag="#F25C66" Background="#F25C66" Style="{StaticResource PillButtonStyle}" Click="OnSkinAccentClick" Margin="0,0,6,0" />
+                    <Button Width="28" Height="28" Tag="#3B82F6" Background="#3B82F6" Style="{StaticResource PillButtonStyle}" Click="OnSkinAccentClick" Margin="0,0,6,0" />
+                    <Button Width="28" Height="28" Tag="#EC4899" Background="#EC4899" Style="{StaticResource PillButtonStyle}" Click="OnSkinAccentClick" Margin="0,0,6,0" />
+                    <Button Width="28" Height="28" Tag="#10B981" Background="#10B981" Style="{StaticResource PillButtonStyle}" Click="OnSkinAccentClick" Margin="0,0,6,0" />
+                    <Button Width="28" Height="28" Tag="#F59E0B" Background="#F59E0B" Style="{StaticResource PillButtonStyle}" Click="OnSkinAccentClick" Margin="0,0,6,0" />
+                    <Button Width="28" Height="28" Tag="#8B5CF6" Background="#8B5CF6" Style="{StaticResource PillButtonStyle}" Click="OnSkinAccentClick" />
+                  </WrapPanel>
+
+                  <TextBlock Text="{Binding [skin.bg_label]}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,6" />
+                  <WrapPanel Margin="0,0,0,12">
+                    <Button Content="{Binding [skin.bg_obsidian]}" Tag="#0F121A|#F5F7FA" Style="{StaticResource PillButtonStyle}" Click="OnSkinBackdropClick" Margin="0,0,6,6" />
+                    <Button Content="{Binding [skin.bg_midnight]}" Tag="#111A2E|#EEF4FF" Style="{StaticResource PillButtonStyle}" Click="OnSkinBackdropClick" Margin="0,0,6,6" />
+                    <Button Content="{Binding [skin.bg_espresso]}" Tag="#1F1715|#FAF3EB" Style="{StaticResource PillButtonStyle}" Click="OnSkinBackdropClick" Margin="0,0,6,6" />
+                    <Button Content="{Binding [skin.bg_frost]}" Tag="#F2F4F8|#1A1D26" Style="{StaticResource PillButtonStyle}" Click="OnSkinBackdropClick" Margin="0,0,0,6" />
+                  </WrapPanel>
+
+                  <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="116" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="42" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding [skin.opacity]}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Minimum="0.30" Maximum="1.0" Value="{Binding SkinOpacity, Mode=TwoWay}" Style="{StaticResource StudioSliderStyle}" />
+                    <TextBlock Grid.Column="2" Text="{Binding SkinOpacity, StringFormat=F2}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                  </Grid>
+
+                  <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="116" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="42" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding [skin.radius]}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="28" Value="{Binding SkinCornerRadius, Mode=TwoWay}" Style="{StaticResource StudioSliderStyle}" />
+                    <TextBlock Grid.Column="2" Text="{Binding SkinCornerRadius, StringFormat=F0}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                  </Grid>
+
+                  <Button Content="{Binding [skin.reset]}"
+                          Style="{StaticResource PillButtonStyle}"
+                          HorizontalAlignment="Right"
+                          Click="OnResetSkinClick" />
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
           </TabControl>
         </Border>
       </Grid>

@@ -13,8 +13,9 @@ pub mod texture_cache;
 pub mod typography;
 
 use avg_schema::{
-    CameraFilterParams, CurtainMode, DialogueStyleKind, ParallaxLayer, ParticlePreset,
-    PerformanceSegment, Resolution, SpriteMotionPreset, TransitionKind, VisualUiThemeId,
+    CameraFilterParams, CurtainMode, DialogueStyleKind, InGameUiSkin, ParallaxLayer,
+    ParticlePreset, PerformanceSegment, Resolution, SpriteMotionPreset, TransitionKind,
+    VisualUiThemeId,
 };
 pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
@@ -110,6 +111,8 @@ pub struct ProgressTreeOverlay {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageState {
     pub active_theme: VisualUiThemeId,
+    #[serde(default)]
+    pub ui_skin: InGameUiSkin,
     pub dialogue_style: DialogueStyleKind,
     pub background_scene_id: Option<String>,
     pub background_uri: Option<String>,
@@ -159,6 +162,7 @@ impl StageState {
     pub fn new() -> Self {
         Self {
             active_theme: VisualUiThemeId::ModernMinimal,
+            ui_skin: InGameUiSkin::default(),
             dialogue_style: DialogueStyleKind::BottomAdv,
             background_scene_id: None,
             background_uri: None,

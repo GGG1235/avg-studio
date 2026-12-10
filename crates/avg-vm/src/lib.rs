@@ -112,6 +112,7 @@ impl StoryVm {
             .expect("boundary-validated chapter must contain main fragment");
         let mut stage = StageState::new();
         stage.active_theme = project.active_theme;
+        stage.ui_skin = project.ui_skin.clone();
 
         let mut visited_fragments = BTreeSet::new();
         visited_fragments.insert(entry.id.clone());

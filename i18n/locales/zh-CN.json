@@ -181,5 +181,15 @@
   "hud.qload": "快读",
   "hud.paused_badge": "已暂停（按 P 或点击继续）",
   "hud.tree_title": "剧情进度树 — 点击已解锁节点跳转（按 F / Esc 关闭）",
-  "hud.tree_locked": "??? (未探索)"
+  "hud.tree_locked": "??? (未探索)",
+  "tab.ui_skin": "游戏 UI 皮肤",
+  "skin.accent_label": "主题强调色（名牌 / 选项高亮 / HUD）",
+  "skin.bg_label": "对话框磨砂底色预设",
+  "skin.bg_obsidian": "深曜石",
+  "skin.bg_midnight": "暮夜蓝",
+  "skin.bg_espresso": "暖咖啡",
+  "skin.bg_frost": "浅磨砂白",
+  "skin.opacity": "对话框透明度",
+  "skin.radius": "毛玻璃圆角 (px)",
+  "skin.reset": "恢复默认皮肤"
 }

@@ -11,8 +11,8 @@ use avg_database::{DatabaseError, DatabaseRow, GameDatabase};
 use avg_ext_host::{ExtensionError, ExtensionManifest};
 use avg_i18n::I18nError;
 use avg_schema::{
-    AnchorPoint, BlockId, ChapterId, FragmentId, Project, SaveSlot, SchemaError, SteamConfig,
-    StoryBlock, VisualUiDocument, VisualUiThemeId,
+    AnchorPoint, BlockId, ChapterId, FragmentId, InGameUiSkin, Project, SaveSlot, SchemaError,
+    SteamConfig, StoryBlock, VisualUiDocument, VisualUiThemeId,
 };
 use avg_stage::StageState;
 use avg_vfs::VfsError;
@@ -91,6 +91,10 @@ pub enum EditorCommand {
     /// 一键切换全部 11 个系统 UI 槽位与舞台预览的 Visual UI 主题皮肤。
     SetProjectTheme {
         theme: VisualUiThemeId,
+    },
+    /// 实时自定义并持久化游戏内 UI 皮肤（强调色、对话框底色/透明度、圆角半径与底部 HUD 显隐）。
+    UpdateInGameUiSkin {
+        skin: InGameUiSkin,
     },
     InsertBlock {
         chapter_id: ChapterId,

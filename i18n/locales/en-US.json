@@ -181,5 +181,15 @@
   "hud.qload": "Q.Load",
   "hud.paused_badge": "PAUSED (Press P to Resume)",
   "hud.tree_title": "Progress Tree — Click unlocked node to jump (F / Esc to close)",
-  "hud.tree_locked": "??? (Locked)"
+  "hud.tree_locked": "??? (Locked)",
+  "tab.ui_skin": "Game UI Skin",
+  "skin.accent_label": "Accent Color (Nameplate / Choices / HUD)",
+  "skin.bg_label": "Dialogue Frosted Backdrop Preset",
+  "skin.bg_obsidian": "Obsidian",
+  "skin.bg_midnight": "Midnight",
+  "skin.bg_espresso": "Espresso",
+  "skin.bg_frost": "Light Frost",
+  "skin.opacity": "Dialogue Opacity",
+  "skin.radius": "Corner Radius (px)",
+  "skin.reset": "Reset Skin"
 }

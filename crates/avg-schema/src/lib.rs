@@ -211,6 +211,31 @@ pub struct SteamConfig {
     pub screenshots: bool,
 }
 
+/// 玩家/作者可自由定制的游戏内 UI 皮肤参数（圆角、毛玻璃透明度、强调色、底色与文字色）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InGameUiSkin {
+    pub accent_hex: String,
+    pub dialogue_bg_hex: String,
+    pub dialogue_opacity: f32,
+    pub text_hex: String,
+    pub corner_radius_px: f32,
+    pub hud_visible: bool,
+}
+
+impl Default for InGameUiSkin {
+    fn default() -> Self {
+        Self {
+            accent_hex: "#F25C66".to_owned(),
+            dialogue_bg_hex: "#0F121A".to_owned(),
+            dialogue_opacity: 0.86,
+            text_hex: "#F5F7FA".to_owned(),
+            corner_radius_px: 14.0,
+            hud_visible: true,
+        }
+    }
+}
+
 /// AVG 工程顶层聚合根。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -219,6 +244,8 @@ pub struct Project {
     pub resolution: Resolution,
     #[serde(default)]
     pub active_theme: VisualUiThemeId,
+    #[serde(default)]
+    pub ui_skin: InGameUiSkin,
     #[serde(default)]
     pub steam: SteamConfig,
     pub initial_variables: BTreeMap<String, VariableValue>,
@@ -291,6 +318,7 @@ impl Project {
                 height: 1080,
             },
             active_theme: VisualUiThemeId::ModernMinimal,
+            ui_skin: InGameUiSkin::default(),
             steam: SteamConfig::default(),
             initial_variables: BTreeMap::new(),
             system_bindings,

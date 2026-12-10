@@ -1,0 +1,19 @@
+{
+  "visited_blocks": [
+    "blk_bgm_sunset",
+    "blk_branch_prep",
+    "blk_cam_warm",
+    "blk_dlg_01",
+    "blk_dlg_02",
+    "blk_focus_rule",
+    "blk_note",
+    "blk_particle_dust",
+    "blk_scene_atelier",
+    "blk_se_chime",
+    "blk_sora_enter",
+    "blk_title_banner"
+  ],
+  "visited_fragments": [
+    "frag_main"
+  ]
+}

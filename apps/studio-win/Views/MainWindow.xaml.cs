@@ -264,6 +264,28 @@ public sealed partial class MainWindow : Window
 
     private void OnResetFiltersClick(object sender, RoutedEventArgs e) => _store.ResetPreviewFilters();
 
+    private void OnSkinAccentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string hex })
+        {
+            _store.SetSkinAccent(hex);
+        }
+    }
+
+    private void OnSkinBackdropClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string payload })
+        {
+            string[] parts = payload.Split('|');
+            if (parts.Length == 2)
+            {
+                _store.SetSkinBackdrop(parts[0], parts[1]);
+            }
+        }
+    }
+
+    private void OnResetSkinClick(object sender, RoutedEventArgs e) => _store.ResetInGameUiSkin();
+
     private void OnLaunchStandalonePlayerClick(object sender, RoutedEventArgs e) => _store.LaunchStandalonePlayer();
 
     private void OnSelectFragmentClick(object sender, RoutedEventArgs e)

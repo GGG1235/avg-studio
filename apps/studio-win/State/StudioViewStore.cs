@@ -81,6 +81,11 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private double _previewBloom;
     private double _previewSaturation = 1.0;
     private double _previewTemperature;
+    private string _skinAccentHex = "#F25C66";
+    private string _skinBgHex = "#0F121A";
+    private string _skinTextHex = "#F5F7FA";
+    private double _skinOpacity = 0.86;
+    private double _skinCornerRadius = 14.0;
     private long? _latestSnapshotId;
     private string _statusBanner = string.Empty;
 
@@ -589,6 +594,70 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             ApplyLiveCameraFilters();
         }
     }
+
+    public double SkinOpacity
+    {
+        get => _skinOpacity;
+        set
+        {
+            _skinOpacity = value;
+            Notify(nameof(SkinOpacity));
+            ApplyInGameUiSkin();
+        }
+    }
+
+    public double SkinCornerRadius
+    {
+        get => _skinCornerRadius;
+        set
+        {
+            _skinCornerRadius = value;
+            Notify(nameof(SkinCornerRadius));
+            ApplyInGameUiSkin();
+        }
+    }
+
+    public void SetSkinAccent(string hex)
+    {
+        _skinAccentHex = hex;
+        ApplyInGameUiSkin();
+    }
+
+    public void SetSkinBackdrop(string bgHex, string textHex)
+    {
+        _skinBgHex = bgHex;
+        _skinTextHex = textHex;
+        ApplyInGameUiSkin();
+    }
+
+    public void ResetInGameUiSkin()
+    {
+        _skinAccentHex = "#F25C66";
+        _skinBgHex = "#0F121A";
+        _skinTextHex = "#F5F7FA";
+        _skinOpacity = 0.86;
+        _skinCornerRadius = 14.0;
+        Notify(nameof(SkinOpacity));
+        Notify(nameof(SkinCornerRadius));
+        ApplyInGameUiSkin();
+    }
+
+    private void ApplyInGameUiSkin() =>
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "update_in_game_ui_skin",
+                skin = new
+                {
+                    accent_hex = _skinAccentHex,
+                    dialogue_bg_hex = _skinBgHex,
+                    dialogue_opacity = (float)_skinOpacity,
+                    text_hex = _skinTextHex,
+                    corner_radius_px = (float)_skinCornerRadius,
+                    hud_visible = true
+                }
+            },
+            reloadList: false);
 
     public void ResetPreviewFilters()
     {
