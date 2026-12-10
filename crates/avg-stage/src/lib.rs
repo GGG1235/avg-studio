@@ -18,7 +18,10 @@ use avg_schema::{
 };
 pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
-pub use renderer::{StageGpuRenderer, StageRenderError, compute_choice_button_rects};
+pub use renderer::{
+    StageGpuRenderer, StageRenderError, compute_choice_button_rects, compute_hud_button_rects,
+    compute_progress_tree_node_rects,
+};
 use serde::{Deserialize, Serialize};
 pub use texture_cache::{
     DEFAULT_VRAM_BUDGET_BYTES, DecodedRgbaImage, GpuTextureCache, TextureCacheError,
@@ -72,6 +75,37 @@ pub struct ActiveChoiceButton {
     pub enabled: bool,
 }
 
+/// 播放器底部快捷工具栏状态（自动播放 / 快进 / 暂停 / 隐藏 / 进度树 / 快存 / 快读）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerHudOverlay {
+    pub auto_active: bool,
+    pub skip_active: bool,
+    pub paused: bool,
+    pub hovered_button: Option<usize>,
+    pub labels: Vec<String>,
+    pub paused_banner: String,
+}
+
+/// 局内剧情进度树（柚子社风格 Flowchart Tree）中的单个节点。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressTreeNode {
+    pub fragment_id: String,
+    pub label: String,
+    pub depth: usize,
+    pub row: usize,
+    pub parent_index: Option<usize>,
+    pub visited: bool,
+    pub is_current: bool,
+}
+
+/// 局内全屏半透明剧情进度树弹层状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressTreeOverlay {
+    pub title: String,
+    pub nodes: Vec<ProgressTreeNode>,
+    pub hovered_node: Option<usize>,
+}
+
 /// 舞台即时视觉快照（供 `wgpu` 渲染器消费及 Rollback 快照快速恢复）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageState {
@@ -106,6 +140,12 @@ pub struct StageState {
     pub active_choices: Vec<ActiveChoiceButton>,
     #[serde(default)]
     pub hovered_choice: Option<usize>,
+    #[serde(default)]
+    pub ui_hidden: bool,
+    #[serde(default)]
+    pub hud_overlay: Option<PlayerHudOverlay>,
+    #[serde(default)]
+    pub progress_tree_overlay: Option<ProgressTreeOverlay>,
 }
 
 impl Default for StageState {
@@ -144,6 +184,9 @@ impl StageState {
             dialogue: None,
             active_choices: Vec::new(),
             hovered_choice: None,
+            ui_hidden: false,
+            hud_overlay: None,
+            progress_tree_overlay: None,
         }
     }
 
@@ -173,6 +216,7 @@ impl StageState {
         self.dialogue = None;
         self.active_choices.clear();
         self.hovered_choice = None;
+        self.ui_hidden = false;
     }
 
     /// 更新或插入在场角色立绘。

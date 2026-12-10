@@ -12,10 +12,10 @@ use avg_schema::{
     FragmentCallFrame, FragmentId, PerformanceSegment, Project, SaveSlot, StoryBlock,
     TimelineKeyframe, VariableValue,
 };
-use avg_stage::{ActiveChoiceButton, ActiveFloatingText, StageState};
+use avg_stage::{ActiveChoiceButton, ActiveFloatingText, ProgressTreeNode, StageState};
 pub use lookahead::{DEFAULT_LOOKAHEAD_BLOCKS, collect_lookahead_assets};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -36,6 +36,16 @@ pub enum VmError {
         chapter_id: String,
         fragment_id: String,
     },
+
+    #[error("progress tree fragment '{0}' has not been visited yet")]
+    FragmentLocked(String),
+}
+
+/// 跨周目持久化的全局已读进度与剧情进度树解锁状态（柚子社 Flowchart 底座）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlobalPlayProgress {
+    pub visited_blocks: BTreeSet<BlockId>,
+    pub visited_fragments: BTreeSet<FragmentId>,
 }
 
 /// 单步可逆回滚帧快照（包含 `CallFragment` 调用栈与 COW 变量引用）。
@@ -89,6 +99,8 @@ pub struct StoryVm {
     pending_choices: Option<Vec<ChoiceOption>>,
     running_timeline: Option<RunningTimeline>,
     rollback_history: VecDeque<RollbackFrame>,
+    visited_blocks: BTreeSet<BlockId>,
+    visited_fragments: BTreeSet<FragmentId>,
 }
 
 impl StoryVm {
@@ -101,6 +113,9 @@ impl StoryVm {
         let mut stage = StageState::new();
         stage.active_theme = project.active_theme;
 
+        let mut visited_fragments = BTreeSet::new();
+        visited_fragments.insert(entry.id.clone());
+
         Self {
             variables: Arc::new(project.initial_variables.clone()),
             global_variables: BTreeMap::new(),
@@ -112,6 +127,8 @@ impl StoryVm {
             pending_choices: None,
             running_timeline: None,
             rollback_history: VecDeque::with_capacity(64),
+            visited_blocks: BTreeSet::new(),
+            visited_fragments,
             project,
         }
     }
@@ -130,6 +147,126 @@ impl StoryVm {
 
     pub fn rollback_len(&self) -> usize {
         self.rollback_history.len()
+    }
+
+    /// 判断当前游标处的下一条积木是否已在历史周目中读过（用于“仅快进已读”逻辑）。
+    pub fn is_next_block_read(&self) -> bool {
+        self.current_block()
+            .is_some_and(|blk| self.visited_blocks.contains(blk.id()))
+    }
+
+    /// 导出可落盘的全局已读记录与剧情进度树解锁状态。
+    pub fn global_progress(&self) -> GlobalPlayProgress {
+        GlobalPlayProgress {
+            visited_blocks: self.visited_blocks.clone(),
+            visited_fragments: self.visited_fragments.clone(),
+        }
+    }
+
+    /// 启动时合并加载玩家历史周目的已读记录与进度树解锁状态。
+    pub fn merge_global_progress(&mut self, progress: GlobalPlayProgress) {
+        self.visited_blocks.extend(progress.visited_blocks);
+        self.visited_fragments.extend(progress.visited_fragments);
+    }
+
+    /// 为当前章节生成柚子社风格的局内剧情进度树节点（BFS 自动按深度与行排布，未探索节点以 `locked_label` 隐藏剧透）。
+    pub fn build_progress_tree_nodes(&self, locked_label: &str) -> Vec<ProgressTreeNode> {
+        let Some(chapter) = self.project.chapters.get(self.chapter_index) else {
+            return Vec::new();
+        };
+        let Some(entry) = chapter.entry_fragment() else {
+            return Vec::new();
+        };
+
+        let mut seen = BTreeSet::new();
+        let mut queue: VecDeque<(FragmentId, usize, Option<usize>)> = VecDeque::new();
+        let mut depth_rows: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut nodes: Vec<ProgressTreeNode> = Vec::new();
+
+        seen.insert(entry.id.clone());
+        queue.push_back((entry.id.clone(), 0, None));
+
+        while let Some((fid, depth, parent_idx)) = queue.pop_front() {
+            let Some(frag) = chapter.fragments.iter().find(|f| f.id == fid) else {
+                continue;
+            };
+            let row = *depth_rows.entry(depth).or_insert(0);
+            *depth_rows.get_mut(&depth).expect("depth row exists") += 1;
+
+            let visited = self.visited_fragments.contains(&fid);
+            let is_current = self.fragment_id == fid;
+            let label = if visited {
+                frag.name.clone()
+            } else {
+                locked_label.to_owned()
+            };
+
+            let my_idx = nodes.len();
+            nodes.push(ProgressTreeNode {
+                fragment_id: fid.0.clone(),
+                label,
+                depth,
+                row,
+                parent_index: parent_idx,
+                visited,
+                is_current,
+            });
+
+            // 沿 Branch 与 CallFragment 收集子节点
+            for blk in &frag.blocks {
+                match blk {
+                    StoryBlock::Branch { options, .. } => {
+                        for opt in options {
+                            if seen.insert(opt.target_fragment_id.clone()) {
+                                queue.push_back((
+                                    opt.target_fragment_id.clone(),
+                                    depth + 1,
+                                    Some(my_idx),
+                                ));
+                            }
+                        }
+                    }
+                    StoryBlock::CallFragment {
+                        target_fragment_id, ..
+                    } if seen.insert(target_fragment_id.clone()) => {
+                        queue.push_back((target_fragment_id.clone(), depth + 1, Some(my_idx)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        nodes
+    }
+
+    /// 柚子社风格剧情进度树时空跳转：点击任意已到达过的节点直接跳转至该片段开头重新体验分支。
+    pub fn jump_to_visited_fragment(
+        &mut self,
+        target: &FragmentId,
+    ) -> Result<VmStepOutcome, VmError> {
+        if !self.visited_fragments.contains(target) {
+            return Err(VmError::FragmentLocked(target.0.clone()));
+        }
+        let has_frag = self.project.chapters[self.chapter_index]
+            .fragments
+            .iter()
+            .any(|f| f.id == *target);
+        if !has_frag {
+            return Err(VmError::SaveTargetNotFound {
+                chapter_id: self.project.chapters[self.chapter_index].id.0.clone(),
+                fragment_id: target.0.clone(),
+            });
+        }
+
+        self.capture_rollback_frame();
+        self.fragment_id = target.clone();
+        self.block_index = 0;
+        self.call_stack.clear();
+        self.pending_choices = None;
+        self.running_timeline = None;
+        self.stage.active_choices.clear();
+        self.stage.hovered_choice = None;
+        Ok(self.step())
     }
 
     /// 获取当前游标向后前瞻的待预加载素材路径列表（覆盖分支选项与条件分叉）。
@@ -205,6 +342,8 @@ impl StoryVm {
         loop {
             while let Some(block) = self.current_block().cloned() {
                 self.block_index += 1;
+                self.visited_blocks.insert(block.id().clone());
+                self.visited_fragments.insert(self.fragment_id.clone());
                 if let Some(outcome) = self.execute_single_block(&block) {
                     return outcome;
                 }
@@ -257,6 +396,7 @@ impl StoryVm {
         self.stage.active_choices.clear();
         self.stage.hovered_choice = None;
         self.fragment_id = chosen.target_fragment_id.clone();
+        self.visited_fragments.insert(self.fragment_id.clone());
         self.block_index = 0;
         Ok(self.step())
     }
@@ -659,6 +799,7 @@ impl StoryVm {
                         return_block_index: self.block_index,
                     });
                     self.fragment_id = target_fragment_id.clone();
+                    self.visited_fragments.insert(self.fragment_id.clone());
                     self.block_index = 0;
                 }
                 None

@@ -215,6 +215,7 @@ name = "avg-player-desktop"
 version = "0.1.0"
 dependencies = [
  "avg-audio",
+ "avg-i18n",
  "avg-schema",
  "avg-stage",
  "avg-vfs",

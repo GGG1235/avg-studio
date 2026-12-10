@@ -1,29 +1,36 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! 极轻量跨平台独立桌面游戏播放器壳（`< 10 MB`，彻底取代 180 MB+ 的 Electron 游戏壳）。
 //!
-//! 设计要点：
-//! 1. 支持 `--pak <game.avgpak>` 流式挂载加密包（绝不在玩家磁盘解压明文资产）与 `--project <dir>` 开发期直连目录预览。
-//! 2. 通过安全窗口句柄将原生窗口绑定至 `avg-stage::StageGpuRenderer`（Windows DirectX 12 / macOS Metal），全程零 `unsafe`。
-//! 3. 内置受控 256 MB 显存纹理池按需流式解码贴图、跨平台 `DesktopAudioPlayer` 实时混音播放 BGM，以及左键/空格/滚轮回退/F5-F9 存读档交互闭环。
+//! 内置商业 Galgame 运行时全套功能：
+//! 1. `--pak <game.avgpak>` 加密包零落盘流式挂载与 `--project <dir>` 开发期直连预览。
+//! 2. 底部扁平毛玻璃 HUD 工具栏：自动播放（`A`）、快进已读/按住 `Ctrl` 强制快进（`S`/`Ctrl`）、暂停（`P`）、
+//!    隐藏对话框欣赏 CG（`H`/右键）、柚子社同款剧情进度树时空跳转（`F`）、快存/快读（`F5`/`F9`）与滚轮 `Rollback`。
+//! 3. 自动将已读台词与进度树解锁节点持久化至 `saves/global_progress.json`。
 
 use avg_audio::DesktopAudioPlayer;
-use avg_schema::{Project, SaveSlot, parse_project_json};
-use avg_stage::{StageGpuRenderer, compute_choice_button_rects};
+use avg_i18n::I18nCatalog;
+use avg_schema::{FragmentId, Project, SaveSlot, parse_project_json};
+use avg_stage::{
+    PlayerHudOverlay, ProgressTreeOverlay, StageGpuRenderer, compute_choice_button_rects,
+    compute_hud_button_rects, compute_progress_tree_node_rects,
+};
 use avg_vfs::{AvgpakArchive, standalone_release_master_key};
-use avg_vm::{StoryVm, VmStepOutcome};
+use avg_vm::{GlobalPlayProgress, StoryVm, VmStepOutcome};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 const QUICK_SAVE_SLOT_INDEX: u32 = 1;
+const AUTO_ADVANCE_INTERVAL: Duration = Duration::from_millis(2200);
+const SKIP_ADVANCE_INTERVAL: Duration = Duration::from_millis(75);
 
 enum MediaSource {
     Pak(AvgpakArchive),
@@ -45,12 +52,19 @@ impl MediaSource {
 struct DesktopPlayerApp {
     project: Arc<Project>,
     vm: StoryVm,
+    i18n: I18nCatalog,
     media: MediaSource,
     audio: DesktopAudioPlayer,
     last_audio_cue_seq: u64,
     failed_media_uris: HashSet<String>,
     save_dir: PathBuf,
     cursor_pos: [f32; 2],
+    auto_play: bool,
+    skip_read: bool,
+    ctrl_force_skip: bool,
+    paused: bool,
+    progress_tree_open: bool,
+    last_auto_tick: Instant,
     window: Option<Arc<Window>>,
     renderer: Option<StageGpuRenderer>,
 }
@@ -59,37 +73,194 @@ impl DesktopPlayerApp {
     fn new(project: Project, media: MediaSource, save_dir: PathBuf) -> Self {
         let shared = Arc::new(project);
         let mut vm = StoryVm::new(Arc::clone(&shared));
+        let progress_path = save_dir.join("global_progress.json");
+        if let Ok(raw) = fs::read_to_string(&progress_path)
+            && let Ok(progress) = serde_json::from_str::<GlobalPlayProgress>(&raw)
+        {
+            vm.merge_global_progress(progress);
+        }
         let _ = vm.step();
 
         let mut app = Self {
             project: shared,
             vm,
+            i18n: I18nCatalog::new(),
             media,
             audio: DesktopAudioPlayer::open_or_silent(),
             last_audio_cue_seq: 0,
             failed_media_uris: HashSet::new(),
             save_dir,
             cursor_pos: [0.0, 0.0],
+            auto_play: false,
+            skip_read: false,
+            ctrl_force_skip: false,
+            paused: false,
+            progress_tree_open: false,
+            last_auto_tick: Instant::now(),
             window: None,
             renderer: None,
         };
+        app.refresh_overlay_state();
         app.sync_audio_state();
+        app.save_global_progress();
         app
     }
 
-    fn advance_story_or_restart(&mut self) {
-        let outcome = self.vm.step();
-        if matches!(outcome, VmStepOutcome::Finished) {
-            self.vm = StoryVm::new(Arc::clone(&self.project));
-            let _ = self.vm.step();
+    fn save_global_progress(&self) {
+        if fs::create_dir_all(&self.save_dir).is_err() {
+            return;
         }
+        if let Ok(raw) = serde_json::to_vec_pretty(&self.vm.global_progress()) {
+            let _ = fs::write(self.save_dir.join("global_progress.json"), raw);
+        }
+    }
+
+    fn refresh_overlay_state(&mut self) {
+        let labels = vec![
+            self.i18n.t("hud.auto"),
+            self.i18n.t("hud.skip"),
+            self.i18n.t("hud.pause"),
+            self.i18n.t("hud.hide"),
+            self.i18n.t("hud.tree"),
+            self.i18n.t("hud.qsave"),
+            self.i18n.t("hud.qload"),
+        ];
+        let paused_banner = self.i18n.t("hud.paused_badge");
+        let prev_hud_hover = self
+            .vm
+            .stage()
+            .hud_overlay
+            .as_ref()
+            .and_then(|h| h.hovered_button);
+        self.vm.stage_mut().hud_overlay = Some(PlayerHudOverlay {
+            auto_active: self.auto_play,
+            skip_active: self.skip_read || self.ctrl_force_skip,
+            paused: self.paused,
+            hovered_button: prev_hud_hover,
+            labels,
+            paused_banner,
+        });
+
+        if self.progress_tree_open {
+            let locked = self.i18n.t("hud.tree_locked");
+            let nodes = self.vm.build_progress_tree_nodes(&locked);
+            let prev_tree_hover = self
+                .vm
+                .stage()
+                .progress_tree_overlay
+                .as_ref()
+                .and_then(|t| t.hovered_node);
+            self.vm.stage_mut().progress_tree_overlay = Some(ProgressTreeOverlay {
+                title: self.i18n.t("hud.tree_title"),
+                nodes,
+                hovered_node: prev_tree_hover,
+            });
+        } else {
+            self.vm.stage_mut().progress_tree_overlay = None;
+        }
+    }
+
+    fn toggle_auto_play(&mut self) {
+        self.auto_play = !self.auto_play;
+        if self.auto_play {
+            self.skip_read = false;
+            self.paused = false;
+            self.vm.set_performance_paused(false);
+            self.last_auto_tick = Instant::now();
+        }
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn toggle_skip_read(&mut self) {
+        self.skip_read = !self.skip_read;
+        if self.skip_read {
+            self.auto_play = false;
+            self.paused = false;
+            self.vm.set_performance_paused(false);
+            self.last_auto_tick = Instant::now();
+        }
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        if self.paused {
+            self.auto_play = false;
+            self.skip_read = false;
+        }
+        self.vm.set_performance_paused(self.paused);
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn toggle_hide_ui(&mut self) {
+        let next = !self.vm.stage().ui_hidden;
+        self.vm.stage_mut().ui_hidden = next;
+        self.request_redraw();
+    }
+
+    fn toggle_progress_tree(&mut self) {
+        self.progress_tree_open = !self.progress_tree_open;
+        if self.progress_tree_open {
+            self.auto_play = false;
+            self.skip_read = false;
+            self.vm.stage_mut().ui_hidden = false;
+        }
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn advance_story_or_restart(&mut self) {
+        if self.paused {
+            return;
+        }
+        let outcome = self.vm.step();
+        if matches!(outcome, VmStepOutcome::WaitingForChoice { .. }) {
+            self.auto_play = false;
+            self.skip_read = false;
+        } else if matches!(outcome, VmStepOutcome::Finished) {
+            let progress = self.vm.global_progress();
+            self.vm = StoryVm::new(Arc::clone(&self.project));
+            self.vm.merge_global_progress(progress);
+            let _ = self.vm.step();
+            self.auto_play = false;
+            self.skip_read = false;
+        }
+        self.save_global_progress();
+        self.refresh_overlay_state();
         self.sync_stage_media();
         self.request_redraw();
     }
 
+    fn hit_test_hud_at(&self, x: f32, y: f32) -> Option<usize> {
+        if self.vm.stage().ui_hidden || self.progress_tree_open {
+            return None;
+        }
+        let hud = self.vm.stage().hud_overlay.as_ref()?;
+        let size = self.window.as_ref()?.inner_size();
+        let rects =
+            compute_hud_button_rects(hud.labels.len(), size.width as f32, size.height as f32);
+        rects.iter().enumerate().find_map(|(idx, r)| {
+            (x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]).then_some(idx)
+        })
+    }
+
+    fn hit_test_tree_node_at(&self, x: f32, y: f32) -> Option<usize> {
+        let tree = self.vm.stage().progress_tree_overlay.as_ref()?;
+        let size = self.window.as_ref()?.inner_size();
+        let rects =
+            compute_progress_tree_node_rects(&tree.nodes, size.width as f32, size.height as f32);
+        rects.iter().enumerate().find_map(|(idx, r)| {
+            let inside = x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+            (inside && tree.nodes[idx].visited).then_some(idx)
+        })
+    }
+
     fn hit_test_choice_at(&self, x: f32, y: f32) -> Option<usize> {
         let choices = &self.vm.stage().active_choices;
-        if choices.is_empty() {
+        if choices.is_empty() || self.vm.stage().ui_hidden || self.progress_tree_open {
             return None;
         }
         let size = self.window.as_ref()?.inner_size();
@@ -97,12 +268,21 @@ impl DesktopPlayerApp {
             compute_choice_button_rects(choices.len(), size.width as f32, size.height as f32);
         rects.iter().enumerate().find_map(|(idx, r)| {
             let inside = x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
-            if inside && choices[idx].enabled {
-                Some(idx)
-            } else {
-                None
-            }
+            (inside && choices[idx].enabled).then_some(idx)
         })
+    }
+
+    fn trigger_hud_action(&mut self, idx: usize) {
+        match idx {
+            0 => self.toggle_auto_play(),
+            1 => self.toggle_skip_read(),
+            2 => self.toggle_pause(),
+            3 => self.toggle_hide_ui(),
+            4 => self.toggle_progress_tree(),
+            5 => self.quick_save(),
+            6 => self.quick_load(),
+            _ => {}
+        }
     }
 
     fn request_redraw(&self) {
@@ -111,7 +291,7 @@ impl DesktopPlayerApp {
         }
     }
 
-    /// 同步当前舞台所需背景/视差/立绘纹理至 GPU 256 MB 显存池，并同步 BGM 播放状态。
+    /// 同步当前舞台所需背景/视差/立绘纹理至 GPU 256 MB 显存池，并同步三轨音频状态。
     fn sync_stage_media(&mut self) {
         self.sync_audio_state();
 
@@ -203,6 +383,8 @@ impl DesktopPlayerApp {
             return;
         };
         if self.vm.restore_save_slot(&slot).is_ok() {
+            self.progress_tree_open = false;
+            self.refresh_overlay_state();
             self.sync_stage_media();
             self.request_redraw();
         }
@@ -263,6 +445,43 @@ impl ApplicationHandler for DesktopPlayerApp {
         self.window = Some(shared_win);
     }
 
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.paused || self.progress_tree_open || !self.vm.stage().active_choices.is_empty() {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+
+        let want_skip = self.ctrl_force_skip || (self.skip_read && self.vm.is_next_block_read());
+        if self.skip_read && !self.ctrl_force_skip && !self.vm.is_next_block_read() {
+            // 仅快进已读模式遇到未读新剧情自动停下，防止误跳剧透
+            self.skip_read = false;
+            self.refresh_overlay_state();
+            self.request_redraw();
+        }
+
+        if want_skip {
+            let now = Instant::now();
+            if now.duration_since(self.last_auto_tick) >= SKIP_ADVANCE_INTERVAL {
+                self.last_auto_tick = now;
+                self.advance_story_or_restart();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                self.last_auto_tick + SKIP_ADVANCE_INTERVAL,
+            ));
+        } else if self.auto_play {
+            let now = Instant::now();
+            if now.duration_since(self.last_auto_tick) >= AUTO_ADVANCE_INTERVAL {
+                self.last_auto_tick = now;
+                self.advance_story_or_restart();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                self.last_auto_tick + AUTO_ADVANCE_INTERVAL,
+            ));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -282,19 +501,53 @@ impl ApplicationHandler for DesktopPlayerApp {
                 if let Some(gpu) = &mut self.renderer {
                     let _ = gpu.render_surface_frame(self.vm.stage());
                 }
-                // 当环境粒子（萤火虫/飘雪/樱花）开启时维持连续帧动画刷新
-                if self.vm.stage().active_particles.is_some() {
+                if self.vm.stage().active_particles.is_some() && !self.paused {
                     self.request_redraw();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = [position.x as f32, position.y as f32];
-                if !self.vm.stage().active_choices.is_empty() {
-                    let hovered = self.hit_test_choice_at(self.cursor_pos[0], self.cursor_pos[1]);
-                    if self.vm.stage().hovered_choice != hovered {
-                        self.vm.stage_mut().hovered_choice = hovered;
-                        self.request_redraw();
+                let mut dirty = false;
+
+                if self.progress_tree_open {
+                    let hovered =
+                        self.hit_test_tree_node_at(self.cursor_pos[0], self.cursor_pos[1]);
+                    if let Some(tree) = &mut self.vm.stage_mut().progress_tree_overlay
+                        && tree.hovered_node != hovered
+                    {
+                        tree.hovered_node = hovered;
+                        dirty = true;
                     }
+                } else {
+                    let hud_hover = self.hit_test_hud_at(self.cursor_pos[0], self.cursor_pos[1]);
+                    if let Some(hud) = &mut self.vm.stage_mut().hud_overlay
+                        && hud.hovered_button != hud_hover
+                    {
+                        hud.hovered_button = hud_hover;
+                        dirty = true;
+                    }
+                    if !self.vm.stage().active_choices.is_empty() {
+                        let hovered =
+                            self.hit_test_choice_at(self.cursor_pos[0], self.cursor_pos[1]);
+                        if self.vm.stage().hovered_choice != hovered {
+                            self.vm.stage_mut().hovered_choice = hovered;
+                            dirty = true;
+                        }
+                    }
+                }
+                if dirty {
+                    self.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                if self.progress_tree_open {
+                    self.toggle_progress_tree();
+                } else {
+                    self.toggle_hide_ui();
                 }
             }
             WindowEvent::MouseInput {
@@ -302,6 +555,39 @@ impl ApplicationHandler for DesktopPlayerApp {
                 button: MouseButton::Left,
                 ..
             } => {
+                if self.vm.stage().ui_hidden {
+                    self.toggle_hide_ui();
+                    return;
+                }
+                if self.progress_tree_open {
+                    if let Some(node_idx) =
+                        self.hit_test_tree_node_at(self.cursor_pos[0], self.cursor_pos[1])
+                        && let Some(frag_id) = self
+                            .vm
+                            .stage()
+                            .progress_tree_overlay
+                            .as_ref()
+                            .and_then(|t| t.nodes.get(node_idx))
+                            .map(|n| FragmentId(n.fragment_id.clone()))
+                        && self.vm.jump_to_visited_fragment(&frag_id).is_ok()
+                    {
+                        self.progress_tree_open = false;
+                        self.save_global_progress();
+                        self.refresh_overlay_state();
+                        self.sync_stage_media();
+                        self.request_redraw();
+                    }
+                    return;
+                }
+                if let Some(hud_idx) = self.hit_test_hud_at(self.cursor_pos[0], self.cursor_pos[1])
+                {
+                    self.trigger_hud_action(hud_idx);
+                    return;
+                }
+                if self.paused {
+                    self.toggle_pause();
+                    return;
+                }
                 if !self.vm.stage().active_choices.is_empty() {
                     if let Some(choice_idx) =
                         self.hit_test_choice_at(self.cursor_pos[0], self.cursor_pos[1])
@@ -317,16 +603,23 @@ impl ApplicationHandler for DesktopPlayerApp {
                     MouseScrollDelta::LineDelta(_, y) => y > 0.0,
                     MouseScrollDelta::PixelDelta(pos) => pos.y > 0.0,
                 };
-                if scrolled_up && self.vm.rollback_steps(1) > 0 {
-                    self.sync_stage_media();
-                    self.request_redraw();
+                if scrolled_up && !self.progress_tree_open {
+                    rollback_once(self);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else {
                     return;
                 };
-                handle_key_press(self, event_loop, code);
+                if matches!(code, KeyCode::ControlLeft | KeyCode::ControlRight) {
+                    self.ctrl_force_skip = event.state == ElementState::Pressed;
+                    self.refresh_overlay_state();
+                    self.request_redraw();
+                    return;
+                }
+                if event.state == ElementState::Pressed {
+                    handle_key_press(self, event_loop, code);
+                }
             }
             _ => {}
         }
@@ -335,11 +628,28 @@ impl ApplicationHandler for DesktopPlayerApp {
 
 fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, code: KeyCode) {
     match code {
-        KeyCode::Escape => event_loop.exit(),
-        KeyCode::Space | KeyCode::Enter if app.vm.stage().active_choices.is_empty() => {
-            app.advance_story_or_restart();
+        KeyCode::Escape => {
+            if app.progress_tree_open {
+                app.toggle_progress_tree();
+            } else {
+                event_loop.exit();
+            }
         }
-        KeyCode::Backspace => rollback_once(app),
+        KeyCode::KeyA => app.toggle_auto_play(),
+        KeyCode::KeyS => app.toggle_skip_read(),
+        KeyCode::KeyP => app.toggle_pause(),
+        KeyCode::KeyH => app.toggle_hide_ui(),
+        KeyCode::KeyF => app.toggle_progress_tree(),
+        KeyCode::Space | KeyCode::Enter
+            if !app.progress_tree_open && app.vm.stage().active_choices.is_empty() =>
+        {
+            if app.vm.stage().ui_hidden {
+                app.toggle_hide_ui();
+            } else {
+                app.advance_story_or_restart();
+            }
+        }
+        KeyCode::Backspace if !app.progress_tree_open => rollback_once(app),
         KeyCode::F5 => app.quick_save(),
         KeyCode::F9 => app.quick_load(),
         KeyCode::Digit1 => choose_option(app, 0),
@@ -357,13 +667,18 @@ fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, co
 
 fn rollback_once(app: &mut DesktopPlayerApp) {
     if app.vm.rollback_steps(1) > 0 {
+        app.auto_play = false;
+        app.skip_read = false;
+        app.refresh_overlay_state();
         app.sync_stage_media();
         app.request_redraw();
     }
 }
 
 fn choose_option(app: &mut DesktopPlayerApp, idx: usize) {
-    if app.vm.choose_branch(idx).is_ok() {
+    if !app.progress_tree_open && app.vm.choose_branch(idx).is_ok() {
+        app.save_global_progress();
+        app.refresh_overlay_state();
         app.sync_stage_media();
         app.request_redraw();
     }

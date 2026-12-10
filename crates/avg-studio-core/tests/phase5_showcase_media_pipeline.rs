@@ -144,8 +144,23 @@ fn starlight_atelier_covers_full_editor_features_and_both_conditional_endings() 
         .unwrap_or("");
     assert!(line_true.contains("真结局"), "got: {line_true}");
 
+    // 验证柚子社风格进度树：路径 A 走完后 3 个节点均已解锁，且可直接时空跳转回 frag_main
+    let tree_nodes = vm_true.build_progress_tree_nodes("LOCKED");
+    assert_eq!(tree_nodes.len(), 3);
+    assert!(tree_nodes.iter().all(|n| n.visited));
+    let _ = vm_true
+        .jump_to_visited_fragment(&avg_schema::FragmentId("frag_main".to_owned()))
+        .expect("jump to visited main fragment");
+    assert!(vm_true.is_next_block_read());
+
     // 路径 B：两手空空 -> If 走日常结局
     let mut vm_norm = StoryVm::new(Arc::clone(&shared));
+    // 未到达过的节点禁止进度树跳转
+    assert!(
+        vm_norm
+            .jump_to_visited_fragment(&avg_schema::FragmentId("frag_pack_sketchbook".to_owned()))
+            .is_err()
+    );
     for _ in 0..3 {
         let _ = vm_norm.step();
     }

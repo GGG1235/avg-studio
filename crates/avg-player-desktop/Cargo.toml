@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 avg-audio = { path = "../avg-audio" }
+avg-i18n = { path = "../avg-i18n" }
 avg-schema = { path = "../avg-schema" }
 avg-stage = { path = "../avg-stage" }
 avg-vfs = { path = "../avg-vfs" }

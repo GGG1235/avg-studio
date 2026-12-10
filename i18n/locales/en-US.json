@@ -171,5 +171,15 @@
   "flow.reset_view": "Reset View",
   "flow.pan_zoom_hint": "Wheel to zoom · Drag to pan · Click node to jump",
   "menu.tools.copy_mcp_config": "Copy External AI MCP Config",
-  "status.mcp_config_copied": "Copied MCP JSON config to clipboard"
+  "status.mcp_config_copied": "Copied MCP JSON config to clipboard",
+  "hud.auto": "Auto",
+  "hud.skip": "Skip",
+  "hud.pause": "Pause",
+  "hud.hide": "Hide",
+  "hud.tree": "Tree",
+  "hud.qsave": "Q.Save",
+  "hud.qload": "Q.Load",
+  "hud.paused_badge": "PAUSED (Press P to Resume)",
+  "hud.tree_title": "Progress Tree — Click unlocked node to jump (F / Esc to close)",
+  "hud.tree_locked": "??? (Locked)"
 }

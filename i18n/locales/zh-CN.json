@@ -171,5 +171,15 @@
   "flow.reset_view": "重置视图",
   "flow.pan_zoom_hint": "滚轮缩放 · 拖拽平移 · 点击节点跳转编辑",
   "menu.tools.copy_mcp_config": "复制外部 AI 的 MCP 接入配置",
-  "status.mcp_config_copied": "已复制 MCP JSON 配置到剪贴板"
+  "status.mcp_config_copied": "已复制 MCP JSON 配置到剪贴板",
+  "hud.auto": "自动",
+  "hud.skip": "快进",
+  "hud.pause": "暂停",
+  "hud.hide": "隐藏",
+  "hud.tree": "进度树",
+  "hud.qsave": "快存",
+  "hud.qload": "快读",
+  "hud.paused_badge": "已暂停（按 P 或点击继续）",
+  "hud.tree_title": "剧情进度树 — 点击已解锁节点跳转（按 F / Esc 关闭）",
+  "hud.tree_locked": "??? (未探索)"
 }

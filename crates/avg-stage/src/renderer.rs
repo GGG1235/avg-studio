@@ -1,6 +1,5 @@
 //! `wgpu` 硬件加速 2D 舞台渲染器（含多层视差、GPU 环境粒子、单 Pass 融合滤镜/转场及零开销恒等旁路）。
 
-use crate::StageState;
 use crate::particles::emit_particles_into_scratch;
 use crate::pipeline::{
     MAX_STAGE_QUADS, PostProcessUniforms, QuadInstance, StageGpuResources, StageUniforms,
@@ -8,6 +7,7 @@ use crate::pipeline::{
 };
 use crate::texture_cache::{DEFAULT_VRAM_BUDGET_BYTES, GpuTextureCache, TextureCacheError};
 use crate::typography::{PositionedGlyph, TypographyAtlas};
+use crate::{ProgressTreeNode, StageState};
 use avg_schema::{CurtainMode, DialogueStyleKind};
 use raw_window_handle::{
     AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, HandleError, HasDisplayHandle,
@@ -424,7 +424,11 @@ impl StageGpuRenderer {
         state: &StageState,
         final_view: &wgpu::TextureView,
     ) {
-        self.frame_counter = self.frame_counter.wrapping_add(1);
+        // 暂停态冻结时间计数器，令粒子与滤镜时间同步静止
+        let is_paused = state.hud_overlay.as_ref().is_some_and(|h| h.paused);
+        if !is_paused {
+            self.frame_counter = self.frame_counter.wrapping_add(1);
+        }
         let time_sec = (self.frame_counter as f32) / 60.0;
         let instance_count = self.prepare_gpu_buffers(state, time_sec);
 
@@ -612,11 +616,12 @@ impl StageGpuRenderer {
             self.record_atlas_range(glyph_start, glyph_end);
         }
 
-        // 5. Visual UI 主题化对话框（仅在非演出段锁定隐藏态时显示）与 `cosmic-text` 字形图集
-        let hide_hud = state
-            .active_performance
-            .as_ref()
-            .is_some_and(|seg| !seg.paused);
+        // 5. Visual UI 主题化对话框（在演出段隐藏态或玩家主动按 H/右键隐藏 UI 时关闭）
+        let hide_hud = state.ui_hidden
+            || state
+                .active_performance
+                .as_ref()
+                .is_some_and(|seg| !seg.paused);
         if !hide_hud && let Some(dlg) = &state.dialogue {
             let (box_color, text_color) = state.active_theme.stage_palette();
             let (box_x, box_y, box_w, box_h) = compute_dialogue_rect(state.dialogue_style, w, h);
@@ -739,7 +744,173 @@ impl StageGpuRenderer {
             }
         }
 
-        // 统一将本帧新增的全部字形（对话框 + 分支选项）上传到 GPU 持久化图集
+        // 7. 播放器底部扁平毛玻璃快捷 HUD 工具条（自动 / 快进 / 暂停 / 隐藏 / 进度树 / 快存 / 快读）
+        if !hide_hud && let Some(hud) = &state.hud_overlay {
+            let rects = compute_hud_button_rects(hud.labels.len(), w, h);
+            for (idx, (label, rect)) in hud.labels.iter().zip(rects.iter()).enumerate() {
+                let is_active = (idx == 0 && hud.auto_active)
+                    || (idx == 1 && hud.skip_active)
+                    || (idx == 2 && hud.paused);
+                let is_hovered = hud.hovered_button == Some(idx);
+                let bg_rgba = if is_active {
+                    [0.88, 0.34, 0.39, 0.92]
+                } else if is_hovered {
+                    [0.24, 0.27, 0.35, 0.92]
+                } else {
+                    [0.10, 0.11, 0.16, 0.78]
+                };
+                self.push_quad(*rect, [0.0, 0.0, 0.0, 0.0], bg_rgba, 0.0);
+                self.push_ephemeral_text(
+                    label,
+                    rect[0] + 10.0,
+                    rect[1] + 5.0,
+                    (rect[2] - 12.0).max(24.0) as u32,
+                    [0.96, 0.97, 0.99, 1.0],
+                );
+            }
+
+            // 暂停状态顶部悬浮提示徽标
+            if hud.paused && !hud.paused_banner.is_empty() {
+                let bw = 320.0_f32.min(w * 0.7);
+                let bx = (w - bw) * 0.5;
+                self.push_quad(
+                    [bx, 22.0, bw, 40.0],
+                    [0.0, 0.0, 0.0, 0.0],
+                    [0.85, 0.28, 0.34, 0.92],
+                    0.0,
+                );
+                self.push_ephemeral_text(
+                    &hud.paused_banner,
+                    bx + 18.0,
+                    28.0,
+                    (bw - 24.0).max(48.0) as u32,
+                    [1.0, 1.0, 1.0, 1.0],
+                );
+            }
+        }
+
+        // 8. 柚子社风格局内剧情进度树弹层（全屏磨砂遮罩 + 树状连线 + 点击已解锁节点时空跳转）
+        if let Some(tree) = &state.progress_tree_overlay {
+            self.push_quad(
+                [0.0, 0.0, w, h],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.05, 0.06, 0.09, 0.88],
+                0.0,
+            );
+            self.push_quad(
+                [24.0, 20.0, w - 48.0, 44.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.12, 0.14, 0.20, 0.92],
+                0.0,
+            );
+            self.push_quad(
+                [24.0, 62.0, w - 48.0, 2.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.95, 0.36, 0.40, 0.90],
+                0.0,
+            );
+            self.push_ephemeral_text(
+                &tree.title,
+                40.0,
+                28.0,
+                (w - 80.0).max(64.0) as u32,
+                [0.96, 0.97, 1.0, 1.0],
+            );
+
+            let rects = compute_progress_tree_node_rects(&tree.nodes, w, h);
+            // 先绘制父子节点正交树状连线
+            for (idx, node) in tree.nodes.iter().enumerate() {
+                if let Some(p_idx) = node.parent_index
+                    && let (Some(pr), Some(cr)) = (rects.get(p_idx), rects.get(idx))
+                {
+                    let line_rgba = if node.visited {
+                        [0.95, 0.38, 0.42, 0.85]
+                    } else {
+                        [0.35, 0.39, 0.48, 0.55]
+                    };
+                    let sx = pr[0] + pr[2];
+                    let sy = pr[1] + pr[3] * 0.5;
+                    let ex = cr[0];
+                    let ey = cr[1] + cr[3] * 0.5;
+                    if (ex - sx).abs() > 4.0 {
+                        let mid_x = (sx + ex) * 0.5;
+                        self.push_quad(
+                            [sx, sy - 1.5, (mid_x - sx).max(2.0), 3.0],
+                            [0.0, 0.0, 0.0, 0.0],
+                            line_rgba,
+                            0.0,
+                        );
+                        let top_y = sy.min(ey);
+                        let span_y = (ey - sy).abs().max(3.0);
+                        self.push_quad(
+                            [mid_x - 1.5, top_y, 3.0, span_y],
+                            [0.0, 0.0, 0.0, 0.0],
+                            line_rgba,
+                            0.0,
+                        );
+                        self.push_quad(
+                            [mid_x, ey - 1.5, (ex - mid_x).max(2.0), 3.0],
+                            [0.0, 0.0, 0.0, 0.0],
+                            line_rgba,
+                            0.0,
+                        );
+                    } else {
+                        let cx = pr[0] + pr[2] * 0.5;
+                        let top_y = (pr[1] + pr[3]).min(cr[1]);
+                        let span_y = ((cr[1]) - (pr[1] + pr[3])).abs().max(3.0);
+                        self.push_quad(
+                            [cx - 1.5, top_y, 3.0, span_y],
+                            [0.0, 0.0, 0.0, 0.0],
+                            line_rgba,
+                            0.0,
+                        );
+                    }
+                }
+            }
+
+            // 再绘制每个进度树节点卡片
+            for (idx, (node, rect)) in tree.nodes.iter().zip(rects.iter()).enumerate() {
+                let is_hovered = tree.hovered_node == Some(idx) && node.visited;
+                let card_bg = if node.is_current {
+                    [0.36, 0.15, 0.20, 0.96]
+                } else if is_hovered {
+                    [0.24, 0.27, 0.38, 0.96]
+                } else if node.visited {
+                    [0.14, 0.17, 0.24, 0.92]
+                } else {
+                    [0.09, 0.10, 0.13, 0.72]
+                };
+                let bar_rgba = if node.is_current {
+                    [1.0, 0.42, 0.46, 1.0]
+                } else if node.visited {
+                    [0.35, 0.80, 0.55, 0.95]
+                } else {
+                    [0.32, 0.35, 0.42, 0.60]
+                };
+                let txt_rgba = if node.visited {
+                    [0.96, 0.97, 0.99, 1.0]
+                } else {
+                    [0.52, 0.56, 0.64, 0.80]
+                };
+
+                self.push_quad(*rect, [0.0, 0.0, 0.0, 0.0], card_bg, 0.0);
+                self.push_quad(
+                    [rect[0], rect[1], 5.0, rect[3]],
+                    [0.0, 0.0, 0.0, 0.0],
+                    bar_rgba,
+                    0.0,
+                );
+                self.push_ephemeral_text(
+                    &node.label,
+                    rect[0] + 14.0,
+                    rect[1] + 14.0,
+                    (rect[2] - 20.0).max(40.0) as u32,
+                    txt_rgba,
+                );
+            }
+        }
+
+        // 统一将本帧新增的全部字形（对话框 + 分支选项 + HUD + 进度树）上传到 GPU 持久化图集
         let (_was_cleared, uploads) = self.typography.drain_pending_uploads();
         for item in uploads {
             self.queue.write_texture(
@@ -783,6 +954,25 @@ impl StageGpuRenderer {
         }
 
         self.instance_scratch.len() as u32
+    }
+
+    fn push_ephemeral_text(&mut self, text: &str, x: f32, y: f32, max_w: u32, color: [f32; 4]) {
+        self.typography
+            .shape_ephemeral_into(text, x, y, max_w, &mut self.ephemeral_glyphs_scratch);
+        let glyph_start = self.instance_scratch.len() as u32;
+        for &g in &self.ephemeral_glyphs_scratch {
+            if self.instance_scratch.len() >= MAX_STAGE_QUADS {
+                break;
+            }
+            self.instance_scratch.push(QuadInstance {
+                rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
+                uv_rect: [g.u0, g.v0, g.u_width, g.v_height],
+                color,
+                mode: 1.0,
+            });
+        }
+        let glyph_end = self.instance_scratch.len() as u32;
+        self.record_atlas_range(glyph_start, glyph_end);
     }
 
     fn push_quad(&mut self, rect_px: [f32; 4], uv_rect: [f32; 4], color: [f32; 4], mode: f32) {
@@ -893,6 +1083,48 @@ impl StageGpuRenderer {
         pass.set_bind_group(0, &self.gpu.post_target.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// 计算底部快捷 HUD 工具栏各按钮的物理像素矩形 `[x, y, width, height]`，供渲染器与鼠标点击共享。
+pub fn compute_hud_button_rects(count: usize, w: f32, h: f32) -> Vec<[f32; 4]> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let btn_w = (w * 0.068).clamp(64.0, 96.0);
+    let btn_h = 32.0;
+    let gap = 8.0;
+    let total_w = (count as f32) * btn_w + ((count.saturating_sub(1)) as f32) * gap;
+    let start_x = (w - w * 0.05 - total_w).max(12.0);
+    let y = (h - btn_h - 10.0).max(8.0);
+    (0..count)
+        .map(|i| [start_x + (i as f32) * (btn_w + gap), y, btn_w, btn_h])
+        .collect()
+}
+
+/// 计算局内剧情进度树（Flowchart Tree）每个节点卡片的物理像素矩形 `[x, y, width, height]`。
+pub fn compute_progress_tree_node_rects(
+    nodes: &[ProgressTreeNode],
+    w: f32,
+    h: f32,
+) -> Vec<[f32; 4]> {
+    let node_w = (w * 0.18).clamp(160.0, 240.0);
+    let node_h = 58.0;
+    let stride_x = node_w + (w * 0.05).clamp(40.0, 84.0);
+    let stride_y = node_h + (h * 0.06).clamp(32.0, 56.0);
+    let origin_x = 48.0;
+    let origin_y = 104.0;
+
+    nodes
+        .iter()
+        .map(|n| {
+            [
+                origin_x + (n.depth as f32) * stride_x,
+                origin_y + (n.row as f32) * stride_y,
+                node_w,
+                node_h,
+            ]
+        })
+        .collect()
 }
 
 /// 计算舞台中央分支选项按钮的物理像素矩形 `[x, y, width, height]`，供渲染器与鼠标点击命中检测共享。
