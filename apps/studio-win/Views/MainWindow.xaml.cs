@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using AvgStudio.Win.Interop;
 using AvgStudio.Win.State;
 using Microsoft.Win32;
 
@@ -18,7 +21,29 @@ public sealed partial class MainWindow : Window
         _store = store;
         DataContext = _store;
         ViewportContainer.Child = new StageViewportHost(_store);
+        SourceInitialized += (_, _) => Win11Backdrop.ApplyDarkGlassBackdrop(this);
+        PreviewKeyDown += OnWindowKeyDown;
         Closed += (_, _) => _store.Dispose();
+    }
+
+    private void OnWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        if (ctrl && e.Key == Key.Z)
+        {
+            _store.Undo();
+            e.Handled = true;
+        }
+        else if (ctrl && e.Key == Key.Y)
+        {
+            _store.Redo();
+            e.Handled = true;
+        }
+        else if (ctrl && e.Key == Key.S)
+        {
+            OnSaveProjectClick(sender, e);
+            e.Handled = true;
+        }
     }
 
     private void OnNewProjectClick(object sender, RoutedEventArgs e) => _store.CreateNewBlankProject();
@@ -157,9 +182,18 @@ public sealed partial class MainWindow : Window
 
     private void OnAnchorGridClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string anchorCode })
+        if (sender is Button { Tag: string payload })
         {
-            _store.ApplyAnchor(anchorCode);
+            string[] parts = payload.Split(',');
+            if (parts.Length == 3
+                && float.TryParse(parts[0], CultureInfo.InvariantCulture, out float x)
+                && float.TryParse(parts[1], CultureInfo.InvariantCulture, out float y)
+                && float.TryParse(parts[2], CultureInfo.InvariantCulture, out float scale))
+            {
+                _store.ApplyStageMatrix(x, y, scale);
+                return;
+            }
+            _store.ApplyAnchor(payload);
         }
     }
 

@@ -32,13 +32,35 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private string _editPrimaryText = string.Empty;
     private string _editSecondaryText = string.Empty;
     private string _onStageSummary = "-";
+    private string _activeChapterId = "ch-01";
+    private string _activeFragmentId = "frag-main";
     private long? _latestSnapshotId;
     private string _statusBanner = string.Empty;
 
     public StudioViewStore()
     {
         _handle = AvgFfiNative.Create();
+        TryAutoLoadBundledShowcase();
         ReloadFromCoreSnapshot();
+    }
+
+    /// <summary>
+    /// 若仓库示例工程 `examples/showcase-galgame/project.json` 存在则自动打开，令首次启动即呈现真实立绘与场景。
+    /// </summary>
+    private void TryAutoLoadBundledShowcase()
+    {
+        string? dir = AppContext.BaseDirectory;
+        for (int depth = 0; depth < 7 && !string.IsNullOrEmpty(dir); depth++)
+        {
+            string candidate = System.IO.Path.Combine(dir, "examples", "showcase-galgame", "project.json");
+            if (System.IO.File.Exists(candidate))
+            {
+                _currentProjectFilePath = candidate;
+                DispatchAndRefresh(new { cmd = "open_project_file", path = candidate }, reloadList: false);
+                return;
+            }
+            dir = System.IO.Directory.GetParent(dir)?.FullName;
+        }
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -80,6 +102,12 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             Notify(nameof(HasSelectedBlock));
             Notify(nameof(EditPrimaryText));
             Notify(nameof(EditSecondaryText));
+            if (value is not null)
+            {
+                DispatchAndRefresh(
+                    new { cmd = "start_preview_at_block", block_id = value.BlockId },
+                    reloadList: false);
+            }
         }
     }
 
@@ -194,8 +222,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             new
             {
                 cmd = "apply_anchor_preset",
-                chapter_id = "ch-01",
-                fragment_id = "frag-main",
+                chapter_id = _activeChapterId,
+                fragment_id = _activeFragmentId,
                 block_id = _selectedBlock.BlockId,
                 anchor = anchorCode
             },
@@ -245,8 +273,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             new
             {
                 cmd = "insert_block",
-                chapter_id = "ch-01",
-                fragment_id = "frag-main",
+                chapter_id = _activeChapterId,
+                fragment_id = _activeFragmentId,
                 index = Blocks.Count,
                 block = blockPayload
             },
@@ -264,8 +292,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             new
             {
                 cmd = "remove_block",
-                chapter_id = "ch-01",
-                fragment_id = "frag-main",
+                chapter_id = _activeChapterId,
+                fragment_id = _activeFragmentId,
                 block_id = _selectedBlock.BlockId
             },
             reloadList: true);
@@ -325,9 +353,30 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         if (replacement is not null)
         {
             DispatchAndRefresh(
-                new { cmd = "replace_block", chapter_id = "ch-01", fragment_id = "frag-main", block = replacement },
+                new { cmd = "replace_block", chapter_id = _activeChapterId, fragment_id = _activeFragmentId, block = replacement },
                 reloadList: true);
         }
+    }
+
+    public void ApplyStageMatrix(float xPercent, float yPercent, float scale)
+    {
+        if (_selectedBlock is null)
+        {
+            return;
+        }
+
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "apply_stage_matrix",
+                chapter_id = _activeChapterId,
+                fragment_id = _activeFragmentId,
+                block_id = _selectedBlock.BlockId,
+                x_percent = xPercent,
+                y_percent = yPercent,
+                scale
+            },
+            reloadList: true);
     }
 
     public void PlayFromStart() =>
@@ -508,7 +557,11 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         JsonElement chapters = root.GetProperty("project").GetProperty("chapters");
         if (chapters.GetArrayLength() > 0)
         {
-            JsonElement blocks = chapters[0].GetProperty("fragments")[0].GetProperty("blocks");
+            JsonElement firstChapter = chapters[0];
+            _activeChapterId = firstChapter.GetProperty("id").GetString() ?? "ch-01";
+            JsonElement firstFrag = firstChapter.GetProperty("fragments")[0];
+            _activeFragmentId = firstFrag.GetProperty("id").GetString() ?? "frag-main";
+            JsonElement blocks = firstFrag.GetProperty("blocks");
             int lineNum = 1;
             foreach (JsonElement blk in blocks.EnumerateArray())
             {

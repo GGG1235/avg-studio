@@ -7,13 +7,17 @@
 use avg_stage::StageGpuRenderer;
 use avg_studio_core::{EditorCommand, StudioCore, StudioDelta};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::fs;
+use std::path::Path;
 use std::ptr;
 
 /// 暴露给 C# 与 Swift 持有的不透明 Studio 内核句柄。
 pub struct AvgStudioHandle {
     core: StudioCore,
     renderer: Option<StageGpuRenderer>,
+    failed_media_uris: HashSet<String>,
 }
 
 #[derive(Serialize)]
@@ -29,6 +33,7 @@ pub extern "C" fn avg_studio_create() -> *mut AvgStudioHandle {
     Box::into_raw(Box::new(AvgStudioHandle {
         core: StudioCore::new(),
         renderer: None,
+        failed_media_uris: HashSet::new(),
     }))
 }
 
@@ -133,9 +138,42 @@ pub unsafe extern "C" fn avg_studio_render_viewport(handle: *mut AvgStudioHandle
     let Some(renderer) = &mut studio.renderer else {
         return false;
     };
-    renderer
-        .render_surface_frame(studio.core.active_stage())
-        .is_ok()
+    let stage = studio.core.active_stage();
+    if let Some(root) = studio.core.project_root_dir() {
+        sync_stage_textures_from_dir(renderer, root, stage, &mut studio.failed_media_uris);
+    }
+    renderer.render_surface_frame(stage).is_ok()
+}
+
+fn sync_stage_textures_from_dir(
+    renderer: &mut StageGpuRenderer,
+    root: &Path,
+    stage: &avg_stage::StageState,
+    failed: &mut HashSet<String>,
+) {
+    let mut try_load = |uri: &str| {
+        if uri.is_empty() || renderer.has_cached_texture(uri) || failed.contains(uri) {
+            return;
+        }
+        let normalized = uri.trim_start_matches('/').replace('\\', "/");
+        if let Ok(bytes) = fs::read(root.join(&normalized)) {
+            if renderer.upload_image_bytes(uri, &bytes).is_err() {
+                failed.insert(uri.to_owned());
+            }
+        } else {
+            failed.insert(uri.to_owned());
+        }
+    };
+
+    if let Some(bg_uri) = stage.background_uri.as_deref() {
+        try_load(bg_uri);
+    }
+    for layer in &stage.parallax_layers {
+        try_load(&layer.image_uri);
+    }
+    for portrait in &stage.portraits {
+        try_load(&portrait.portrait_uri);
+    }
 }
 
 /// 在宿主子窗口销毁前显式解绑并释放 `wgpu::Surface`。

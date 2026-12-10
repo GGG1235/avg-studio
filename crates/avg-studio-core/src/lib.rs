@@ -132,6 +132,11 @@ impl StudioCore {
             .map_or(&self.fallback_stage, StoryVm::stage)
     }
 
+    /// 返回当前打开工程所在的磁盘根目录（供内嵌 `wgpu` 预览视口直接流式读取 PNG/JPEG/WebP 贴图）。
+    pub fn project_root_dir(&self) -> Option<&Path> {
+        self.project_root_dir.as_deref()
+    }
+
     /// 生成工作区完整快照（包含自动布局叙事流程图、静态诊断报告、候选池及 11 槽位主题 UI 文档）。
     pub fn snapshot(&self) -> StudioSnapshot {
         let first_chapter = &self.project.chapters[0];
@@ -329,6 +334,63 @@ impl StudioCore {
                     previous_block,
                 });
                 self.redo_stack.clear();
+                self.revision += 1;
+                StudioDeltaKind::BlockReplaced {
+                    chapter_id,
+                    fragment_id,
+                    block: updated_block,
+                }
+            }
+            EditorCommand::ApplyStageMatrix {
+                chapter_id,
+                fragment_id,
+                block_id,
+                x_percent,
+                y_percent,
+                scale,
+            } => {
+                let fragment = self.find_fragment_mut(&chapter_id, &fragment_id)?;
+                let target = fragment
+                    .blocks
+                    .iter_mut()
+                    .find(|b| b.id() == &block_id)
+                    .ok_or_else(|| StudioError::BlockNotFound {
+                        block_id: block_id.0.clone(),
+                    })?;
+                let previous_block = target.clone();
+                match target {
+                    StoryBlock::CharacterStage {
+                        x_percent: bx,
+                        y_percent: by,
+                        scale: bs,
+                        ..
+                    } => {
+                        *bx = x_percent.clamp(0.0, 100.0);
+                        *by = y_percent.clamp(0.0, 100.0);
+                        *bs = scale.clamp(0.3, 2.5);
+                    }
+                    StoryBlock::FloatingText {
+                        x_percent: bx,
+                        y_percent: by,
+                        ..
+                    } => {
+                        *bx = x_percent.clamp(0.0, 100.0);
+                        *by = y_percent.clamp(0.0, 100.0);
+                    }
+                    _ => {}
+                }
+                let updated_block = target.clone();
+                self.undo_stack.push(UndoAction::ReplaceBlock {
+                    chapter_id: chapter_id.clone(),
+                    fragment_id: fragment_id.clone(),
+                    previous_block,
+                });
+                self.redo_stack.clear();
+                // 同步刷新当前预览舞台，令 3x5 矩阵点击立即可见
+                let mut vm = StoryVm::new(Arc::new(self.project.clone()));
+                if vm.fast_forward_to_block(&block_id).is_ok() {
+                    self.preview_vm = Some(vm);
+                }
                 self.revision += 1;
                 StudioDeltaKind::BlockReplaced {
                     chapter_id,

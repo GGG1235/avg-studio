@@ -121,6 +121,15 @@ pub enum EditorCommand {
         block_id: BlockId,
         anchor: AnchorPoint,
     },
+    /// 将 3×5 距离（远 72% / 中 100% / 近 130%）× 舞台水平站位矩阵应用到立绘积木（支持撤销/重做）。
+    ApplyStageMatrix {
+        chapter_id: ChapterId,
+        fragment_id: FragmentId,
+        block_id: BlockId,
+        x_percent: f32,
+        y_percent: f32,
+        scale: f32,
+    },
     StartPreviewFromStart,
     StartPreviewAtBlock {
         block_id: BlockId,

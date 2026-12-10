@@ -6,8 +6,8 @@
         Height="920"
         MinWidth="1180"
         MinHeight="720"
-        Background="#111216"
-        Foreground="#F2F4F8"
+        Background="Transparent"
+        Foreground="#F3F5F9"
         FontFamily="Segoe UI, Microsoft YaHei UI">
   <Window.Resources>
     <ResourceDictionary>
@@ -151,7 +151,7 @@
       <!-- 左栏：剧本积木卡片流 + 顶部快捷插入条 -->
       <Border Grid.Column="0"
               Background="{StaticResource BgSurfaceBrush}"
-              BorderBrush="{StaticResource BorderHairlineBrush}"
+              BorderBrush="{StaticResource GlassBorderBrush}"
               BorderThickness="1"
               CornerRadius="10"
               Padding="12"
@@ -260,7 +260,7 @@
 
         <Border Grid.Row="0"
                 Background="{StaticResource BgSurfaceBrush}"
-                BorderBrush="{StaticResource BorderHairlineBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="10"
                 Padding="12"
@@ -314,7 +314,7 @@
 
         <Border Grid.Row="1"
                 Background="{StaticResource BgSurfaceBrush}"
-                BorderBrush="{StaticResource BorderHairlineBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="10"
                 Padding="12">
@@ -340,7 +340,7 @@
       <!-- 右栏：现代智能检查器（在场状态 + 暗黑输入 + 3x5 距离与站位矩阵） -->
       <Border Grid.Column="2"
               Background="{StaticResource BgSurfaceBrush}"
-              BorderBrush="{StaticResource BorderHairlineBrush}"
+              BorderBrush="{StaticResource GlassBorderBrush}"
               BorderThickness="1"
               CornerRadius="10"
               Padding="14">
@@ -430,27 +430,27 @@
 
                 <!-- 远 72% -->
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding [inspector.matrix.far]}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" VerticalAlignment="Center" />
-                <Button Grid.Row="0" Grid.Column="1" Content="{Binding [inspector.matrix.left]}" Tag="top_left" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="0" Grid.Column="2" Content="{Binding [inspector.matrix.mid_left]}" Tag="top_left" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="0" Grid.Column="3" Content="{Binding [inspector.matrix.center]}" Tag="top_center" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="0" Grid.Column="4" Content="{Binding [inspector.matrix.mid_right]}" Tag="top_right" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="0" Grid.Column="5" Content="{Binding [inspector.matrix.right]}" Tag="top_right" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="0" Grid.Column="1" Content="{Binding [inspector.matrix.left]}" Tag="15,52,0.72" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="0" Grid.Column="2" Content="{Binding [inspector.matrix.mid_left]}" Tag="32,52,0.72" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="0" Grid.Column="3" Content="{Binding [inspector.matrix.center]}" Tag="50,52,0.72" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="0" Grid.Column="4" Content="{Binding [inspector.matrix.mid_right]}" Tag="68,52,0.72" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="0" Grid.Column="5" Content="{Binding [inspector.matrix.right]}" Tag="85,52,0.72" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
 
                 <!-- 中 100% -->
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding [inspector.matrix.mid]}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" VerticalAlignment="Center" />
-                <Button Grid.Row="1" Grid.Column="1" Content="{Binding [inspector.matrix.left]}" Tag="middle_left" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="1" Grid.Column="2" Content="{Binding [inspector.matrix.mid_left]}" Tag="middle_left" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="1" Grid.Column="3" Content="{Binding [inspector.matrix.center]}" Tag="center" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="1" Grid.Column="4" Content="{Binding [inspector.matrix.mid_right]}" Tag="middle_right" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="1" Grid.Column="5" Content="{Binding [inspector.matrix.right]}" Tag="middle_right" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="1" Grid.Column="1" Content="{Binding [inspector.matrix.left]}" Tag="15,58,1.00" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="1" Grid.Column="2" Content="{Binding [inspector.matrix.mid_left]}" Tag="32,58,1.00" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="1" Grid.Column="3" Content="{Binding [inspector.matrix.center]}" Tag="50,58,1.00" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="1" Grid.Column="4" Content="{Binding [inspector.matrix.mid_right]}" Tag="68,58,1.00" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="1" Grid.Column="5" Content="{Binding [inspector.matrix.right]}" Tag="85,58,1.00" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
 
                 <!-- 近 130% -->
                 <TextBlock Grid.Row="2" Grid.Column="0" Text="{Binding [inspector.matrix.near]}" Foreground="{StaticResource TextMutedBrush}" FontSize="11" VerticalAlignment="Center" />
-                <Button Grid.Row="2" Grid.Column="1" Content="{Binding [inspector.matrix.left]}" Tag="bottom_left" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="2" Grid.Column="2" Content="{Binding [inspector.matrix.mid_left]}" Tag="bottom_left" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="2" Grid.Column="3" Content="{Binding [inspector.matrix.center]}" Tag="bottom_center" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="2" Grid.Column="4" Content="{Binding [inspector.matrix.mid_right]}" Tag="bottom_right" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
-                <Button Grid.Row="2" Grid.Column="5" Content="{Binding [inspector.matrix.right]}" Tag="bottom_right" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="2" Grid.Column="1" Content="{Binding [inspector.matrix.left]}" Tag="15,64,1.30" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="2" Grid.Column="2" Content="{Binding [inspector.matrix.mid_left]}" Tag="32,64,1.30" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="2" Grid.Column="3" Content="{Binding [inspector.matrix.center]}" Tag="50,64,1.30" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="2" Grid.Column="4" Content="{Binding [inspector.matrix.mid_right]}" Tag="68,64,1.30" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
+                <Button Grid.Row="2" Grid.Column="5" Content="{Binding [inspector.matrix.right]}" Tag="85,64,1.30" Style="{StaticResource MatrixCellButtonStyle}" Click="OnAnchorGridClick" />
               </Grid>
             </Border>
           </StackPanel>
