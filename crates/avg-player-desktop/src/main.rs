@@ -148,7 +148,7 @@ impl DesktopPlayerApp {
                     return;
                 }
                 if let Some(bytes) = self.media.read_asset(uri) {
-                    if self.audio.play_bgm_wav(uri, &bytes, None).is_err() {
+                    if self.audio.play_bgm_bytes(uri, &bytes, None).is_err() {
                         self.failed_media_uris.insert(uri.to_owned());
                     }
                 } else {

@@ -41,9 +41,9 @@ public sealed record FlowNodeCard(
 public sealed record FlowEdgeCurve(Geometry PathGeometry);
 
 /// <summary>
-/// 当前章节内可切换的剧本片段标签项。
+/// 当前章节内可切换的剧本片段标签项（激活态带珊瑚红边框高光）。
 /// </summary>
-public sealed record FragmentTabItem(string FragmentId, string Name, bool IsActive);
+public sealed record FragmentTabItem(string FragmentId, string Name, bool IsActive, string BorderHex);
 
 /// <summary>
 /// 素材库中的单个资源缩略图卡片（支持 PNG/JPG/WebP 实时缩略图与音频条目）。
@@ -71,6 +71,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private string _onStageSummary = "-";
     private string _activeChapterId = "ch-01";
     private string _activeFragmentId = "frag-main";
+    private string _blockSearchQuery = string.Empty;
+    private readonly List<BlockListItem> _allFragmentBlocks = [];
     private double _previewZoom = 1.0;
     private double _previewVignette;
     private double _previewBloom;
@@ -178,6 +180,20 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         {
             _editSecondaryText = value;
             Notify(nameof(EditSecondaryText));
+        }
+    }
+
+    /// <summary>
+    /// 左侧剧本积木流实时关键词搜索过滤词（同时匹配台词正文、说话人与积木类型）。
+    /// </summary>
+    public string BlockSearchQuery
+    {
+        get => _blockSearchQuery;
+        set
+        {
+            _blockSearchQuery = value ?? string.Empty;
+            Notify(nameof(BlockSearchQuery));
+            ApplyBlockSearchFilter();
         }
     }
 
@@ -837,18 +853,21 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             {
                 string fid = frag.GetProperty("id").GetString() ?? "frag-main";
                 string fname = frag.GetProperty("name").GetString() ?? fid;
-                Fragments.Add(new FragmentTabItem(fid, fname, fid == _activeFragmentId));
+                bool active = fid == _activeFragmentId;
+                Fragments.Add(new FragmentTabItem(fid, fname, active, active ? "#D8F25C66" : "#16FFFFFF"));
             }
 
+            _allFragmentBlocks.Clear();
             if (activeFrag is JsonElement selectedFrag)
             {
                 int lineNum = 1;
                 foreach (JsonElement blk in selectedFrag.GetProperty("blocks").EnumerateArray())
                 {
-                    Blocks.Add(ParseBlockRow(blk, lineNum));
+                    _allFragmentBlocks.Add(ParseBlockRow(blk, lineNum));
                     lineNum++;
                 }
             }
+            ApplyBlockSearchFilter();
         }
         Notify(nameof(BlockCountLabel));
         ScanProjectAssets();
@@ -866,6 +885,23 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             SelectedBlock = Blocks.FirstOrDefault(b => b.BlockId == prevSelectedId);
         }
         Notify(nameof(StatusText));
+    }
+
+    private void ApplyBlockSearchFilter()
+    {
+        Blocks.Clear();
+        string q = _blockSearchQuery.Trim();
+        foreach (BlockListItem item in _allFragmentBlocks)
+        {
+            if (string.IsNullOrEmpty(q)
+                || item.PrimaryText.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || item.SecondaryText.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || item.DisplayTitle.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                Blocks.Add(item);
+            }
+        }
+        Notify(nameof(BlockCountLabel));
     }
 
     private void ScanProjectAssets()

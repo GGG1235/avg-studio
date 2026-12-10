@@ -160,5 +160,10 @@
   "toolbar.run_player": "Run Player",
   "toolbar.appearance_toggle": "Dark / Light",
   "assets.empty": "No files found under project assets/",
-  "assets.insert_hint": "Click any asset tile to insert into current script"
+  "assets.insert_hint": "Click any asset tile to insert into current script",
+  "blocks.search_placeholder": "Filter dialogue, speaker, or block type…",
+  "ctx.move_up": "Move Up",
+  "ctx.move_down": "Move Down",
+  "ctx.preview_here": "Preview Here",
+  "ctx.delete": "Delete Block"
 }

@@ -20,6 +20,12 @@ pub enum AudioAnalysisError {
     #[error("invalid wav header or unsupported non-PCM format")]
     InvalidWavFormat,
 
+    #[error("invalid ogg vorbis bitstream: {0}")]
+    InvalidOggVorbis(String),
+
+    #[error("unsupported audio container (expected RIFF/WAVE or OggS)")]
+    UnsupportedAudioFormat,
+
     #[error("invalid loop range: start_ms ({start_ms}) >= end_ms ({end_ms})")]
     InvalidLoopRange { start_ms: u32, end_ms: u32 },
 }
@@ -164,6 +170,46 @@ pub fn decode_pcm16_wav(raw_bytes: &[u8]) -> Result<DecodedMonoPcm, AudioAnalysi
         sample_rate_hz,
         samples,
     })
+}
+
+/// 纯 Rust 解码 OGG Vorbis 压缩音频流并混缩为单声道归一化浮点样本。
+pub fn decode_ogg_vorbis(raw_bytes: &[u8]) -> Result<DecodedMonoPcm, AudioAnalysisError> {
+    let cursor = std::io::Cursor::new(raw_bytes);
+    let mut reader = lewton::inside_ogg::OggStreamReader::new(cursor)
+        .map_err(|err| AudioAnalysisError::InvalidOggVorbis(err.to_string()))?;
+
+    let sample_rate_hz = reader.ident_hdr.audio_sample_rate;
+    let channels = usize::from(reader.ident_hdr.audio_channels).max(1);
+    let mut samples = Vec::new();
+
+    while let Some(packet) = reader
+        .read_dec_packet_itl()
+        .map_err(|err| AudioAnalysisError::InvalidOggVorbis(err.to_string()))?
+    {
+        for frame in packet.chunks_exact(channels) {
+            let mut sum = 0.0_f32;
+            for &s in frame {
+                sum += f32::from(s) / 32768.0;
+            }
+            samples.push(sum / (channels as f32));
+        }
+    }
+
+    Ok(DecodedMonoPcm {
+        sample_rate_hz,
+        samples,
+    })
+}
+
+/// 自动识别音频容器魔数（`RIFF`/`WAVE` 或 `OggS`）并解码为统一单声道浮点 PCM。
+pub fn decode_audio_auto(raw_bytes: &[u8]) -> Result<DecodedMonoPcm, AudioAnalysisError> {
+    if raw_bytes.len() >= 12 && &raw_bytes[0..4] == b"RIFF" && &raw_bytes[8..12] == b"WAVE" {
+        return decode_pcm16_wav(raw_bytes);
+    }
+    if raw_bytes.len() >= 4 && &raw_bytes[0..4] == b"OggS" {
+        return decode_ogg_vorbis(raw_bytes);
+    }
+    Err(AudioAnalysisError::UnsupportedAudioFormat)
 }
 
 /// 将长音频降采样为固定条数的归一化波形峰值，供 Studio BGM 循环点波形编辑器绘制。

@@ -181,11 +181,12 @@
       </DockPanel>
     </Border>
 
-    <!-- 主工作区：仿 LetsGal Studio 宽敞双栏布局（左 52% 剧本卡片流 | 右 48% 实时舞台 + 标签式毛玻璃抽屉） -->
+    <!-- 主工作区：仿 LetsGal Studio 宽敞可自由拖拽分栏布局（左剧本卡片流 | 分隔条 | 右实时舞台 + 毛玻璃标签抽屉） -->
     <Grid Margin="12,10,12,10">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="1.08*" />
-        <ColumnDefinition Width="1.0*" />
+        <ColumnDefinition Width="1.08*" MinWidth="360" />
+        <ColumnDefinition Width="8" />
+        <ColumnDefinition Width="1.0*" MinWidth="420" />
       </Grid.ColumnDefinitions>
 
       <!-- 左栏：宽敞剧本积木卡片流 -->
@@ -194,8 +195,7 @@
               BorderBrush="{StaticResource GlassBorderBrush}"
               BorderThickness="1"
               CornerRadius="10"
-              Padding="14"
-              Margin="0,0,10,0">
+              Padding="14">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
@@ -231,6 +231,7 @@
                 <Button Content="{Binding Name}"
                         Tag="{Binding FragmentId}"
                         Style="{StaticResource PillButtonStyle}"
+                        BorderBrush="{Binding BorderHex}"
                         Click="OnSelectFragmentClick"
                         Padding="9,3"
                         FontSize="11.5"
@@ -238,6 +239,31 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+
+          <!-- 实时剧本关键词过滤框 -->
+          <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBox Text="{Binding BlockSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                     Style="{StaticResource StudioTextBoxStyle}"
+                     Padding="10,6"
+                     FontSize="12" />
+            <TextBlock Text="{Binding [blocks.search_placeholder]}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       FontSize="11.5"
+                       Margin="12,0,0,0"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding BlockSearchQuery}" Value="">
+                      <Setter Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
 
           <!-- 扁平毛玻璃一键插入胶囊条 -->
           <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
@@ -257,6 +283,13 @@
                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                    VirtualizingPanel.IsVirtualizing="True"
                    VirtualizingPanel.VirtualizationMode="Recycling">
+            <ListBox.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="{Binding [ctx.preview_here]}" Click="OnPlayFromSelectedClick" />
+                <Separator />
+                <MenuItem Header="{Binding [ctx.delete]}" Click="OnRemoveSelectedClick" />
+              </ContextMenu>
+            </ListBox.ContextMenu>
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Grid>
@@ -319,11 +352,19 @@
         </DockPanel>
       </Border>
 
-      <!-- 右栏：上方 16:9 实时 GPU 预览舞台，下方三合一毛玻璃标签抽屉（检查器 | 镜头滤镜 | 可视化叙事地图） -->
-      <Grid Grid.Column="1">
+      <!-- 左右可拖拽分隔条 -->
+      <GridSplitter Grid.Column="1"
+                    Width="8"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Style="{StaticResource StudioSplitterStyle}" />
+
+      <!-- 右栏：上方 16:9 实时 GPU 预览舞台 | 可拖拽横分隔条 | 下方四合一毛玻璃标签抽屉 -->
+      <Grid Grid.Column="2">
         <Grid.RowDefinitions>
-          <RowDefinition Height="1.15*" />
-          <RowDefinition Height="1.0*" />
+          <RowDefinition Height="1.15*" MinHeight="220" />
+          <RowDefinition Height="8" />
+          <RowDefinition Height="1.0*" MinHeight="220" />
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0"
@@ -331,8 +372,7 @@
                 BorderBrush="{StaticResource GlassBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="10"
-                Padding="12"
-                Margin="0,0,0,10">
+                Padding="12">
           <DockPanel>
             <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
               <Grid.ColumnDefinitions>
@@ -375,8 +415,15 @@
           </DockPanel>
         </Border>
 
+        <!-- 上下可拖拽分隔条 -->
+        <GridSplitter Grid.Row="1"
+                      Height="8"
+                      HorizontalAlignment="Stretch"
+                      VerticalAlignment="Stretch"
+                      Style="{StaticResource StudioSplitterStyle}" />
+
         <!-- 下方毛玻璃标签抽屉 -->
-        <Border Grid.Row="1"
+        <Border Grid.Row="2"
                 Background="{StaticResource BgSurfaceBrush}"
                 BorderBrush="{StaticResource GlassBorderBrush}"
                 BorderThickness="1"

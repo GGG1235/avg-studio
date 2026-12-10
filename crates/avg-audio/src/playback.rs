@@ -4,7 +4,7 @@
 //! 1. `AudioMixer` 在音频回调线程内采用纯栈上线性插值重采样与 `Intro + Loop` 采样级无缝循环，绝不触发堆分配。
 //! 2. `DesktopAudioPlayer` 通过 `tinyaudio` 直连 Windows WASAPI / macOS CoreAudio；在无声卡 CI 环境中静默降级，永不阻断播放器运行。
 
-use crate::{AudioAnalysisError, BgmLoopMarker, DecodedMonoPcm, decode_pcm16_wav};
+use crate::{AudioAnalysisError, BgmLoopMarker, DecodedMonoPcm, decode_audio_auto};
 use std::sync::{Arc, Mutex};
 use tinyaudio::prelude::{OutputDevice, OutputDeviceParameters, run_output_device};
 
@@ -228,11 +228,11 @@ impl DesktopAudioPlayer {
             .and_then(|m| m.active_bgm_uri().map(str::to_owned))
     }
 
-    /// 解码 PCM16 WAV 字节并作为 BGM 循环播放（同一 URI 正在播放时自动跳过避免重头卡顿）。
-    pub fn play_bgm_wav(
+    /// 自动识别并解码 WAV / OGG Vorbis 字节作为 BGM 循环播放（同一 URI 正在播放时自动跳过避免重头卡顿）。
+    pub fn play_bgm_bytes(
         &self,
         uri: &str,
-        wav_bytes: &[u8],
+        audio_bytes: &[u8],
         loop_marker: Option<&BgmLoopMarker>,
     ) -> Result<(), AudioAnalysisError> {
         if let Ok(guard) = self.mixer.lock()
@@ -240,7 +240,7 @@ impl DesktopAudioPlayer {
         {
             return Ok(());
         }
-        let pcm = decode_pcm16_wav(wav_bytes)?;
+        let pcm = decode_audio_auto(audio_bytes)?;
         if let Ok(mut guard) = self.mixer.lock() {
             guard.set_bgm(uri, pcm, loop_marker);
         }
@@ -254,18 +254,18 @@ impl DesktopAudioPlayer {
         }
     }
 
-    /// 解码并播放单次角色语音 WAV。
-    pub fn play_voice_wav(&self, wav_bytes: &[u8]) -> Result<(), AudioAnalysisError> {
-        let pcm = decode_pcm16_wav(wav_bytes)?;
+    /// 自动识别并播放单次角色语音（支持 WAV / OGG Vorbis）。
+    pub fn play_voice_bytes(&self, audio_bytes: &[u8]) -> Result<(), AudioAnalysisError> {
+        let pcm = decode_audio_auto(audio_bytes)?;
         if let Ok(mut guard) = self.mixer.lock() {
             guard.set_voice(pcm);
         }
         Ok(())
     }
 
-    /// 解码并播放单次界面或演出音效 WAV。
-    pub fn play_sfx_wav(&self, wav_bytes: &[u8]) -> Result<(), AudioAnalysisError> {
-        let pcm = decode_pcm16_wav(wav_bytes)?;
+    /// 自动识别并播放单次界面或演出音效（支持 WAV / OGG Vorbis）。
+    pub fn play_sfx_bytes(&self, audio_bytes: &[u8]) -> Result<(), AudioAnalysisError> {
+        let pcm = decode_audio_auto(audio_bytes)?;
         if let Ok(mut guard) = self.mixer.lock() {
             guard.set_sfx(pcm);
         }
