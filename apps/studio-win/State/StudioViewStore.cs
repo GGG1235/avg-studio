@@ -52,8 +52,11 @@ public sealed record AssetTileItem(
     string RelativeUri,
     string FileName,
     string Kind,
+    string KindBadge,
     string SizeLabel,
-    ImageSource? Thumbnail);
+    ImageSource? Thumbnail,
+    System.Windows.Visibility PlaceholderVisibility,
+    Stretch ThumbnailStretch);
 
 /// <summary>
 /// Windows 原生壳视图状态仓库：驱动 M2 全量 28 种积木、4 套 11 槽位主题、叙事流程图静态诊断与九宫格智能检查器。
@@ -76,6 +79,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private string _activeFragmentId = "frag-main";
     private string _blockSearchQuery = string.Empty;
     private readonly List<BlockListItem> _allFragmentBlocks = [];
+    private string _activeAssetCategory = "all";
+    private readonly List<AssetTileItem> _allProjectAssets = [];
     private double _previewZoom = 1.0;
     private double _previewVignette;
     private double _previewBloom;
@@ -247,6 +252,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         Notify(nameof(WindowTitle));
         Notify(nameof(ActiveLocale));
         Notify(nameof(BlockCountLabel));
+        NotifyAssetCategoryBindings();
     }
 
     public void ToggleLocale() =>
@@ -1092,49 +1098,119 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         Notify(nameof(BlockCountLabel));
     }
 
+    public string AssetCatAllLabel => $"{this["assets.cat_all"]} ({_allProjectAssets.Count})";
+
+    public string AssetCatBgLabel =>
+        $"{this["assets.cat_bg"]} ({_allProjectAssets.Count(a => a.Kind == "bg")})";
+
+    public string AssetCatCharacterLabel =>
+        $"{this["assets.cat_character"]} ({_allProjectAssets.Count(a => a.Kind == "character")})";
+
+    public string AssetCatAudioLabel =>
+        $"{this["assets.cat_audio"]} ({_allProjectAssets.Count(a => a.Kind == "audio")})";
+
+    public string AssetCatAllBorderHex => _activeAssetCategory == "all" ? "#F25C66" : "#2D3342";
+
+    public string AssetCatBgBorderHex => _activeAssetCategory == "bg" ? "#F25C66" : "#2D3342";
+
+    public string AssetCatCharacterBorderHex => _activeAssetCategory == "character" ? "#F25C66" : "#2D3342";
+
+    public string AssetCatAudioBorderHex => _activeAssetCategory == "audio" ? "#F25C66" : "#2D3342";
+
+    public void SetAssetCategory(string category)
+    {
+        if (_activeAssetCategory == category)
+        {
+            return;
+        }
+        _activeAssetCategory = category;
+        ApplyAssetCategoryFilter();
+        NotifyAssetCategoryBindings();
+    }
+
+    private void NotifyAssetCategoryBindings()
+    {
+        Notify(nameof(AssetCatAllLabel));
+        Notify(nameof(AssetCatBgLabel));
+        Notify(nameof(AssetCatCharacterLabel));
+        Notify(nameof(AssetCatAudioLabel));
+        Notify(nameof(AssetCatAllBorderHex));
+        Notify(nameof(AssetCatBgBorderHex));
+        Notify(nameof(AssetCatCharacterBorderHex));
+        Notify(nameof(AssetCatAudioBorderHex));
+    }
+
+    private void ApplyAssetCategoryFilter()
+    {
+        ProjectAssets.Clear();
+        IEnumerable<AssetTileItem> filtered = _activeAssetCategory == "all"
+            ? _allProjectAssets
+            : _allProjectAssets.Where(a => a.Kind == _activeAssetCategory);
+        foreach (AssetTileItem item in filtered)
+        {
+            ProjectAssets.Add(item);
+        }
+    }
+
     private void ScanProjectAssets()
     {
+        _allProjectAssets.Clear();
         ProjectAssets.Clear();
         if (string.IsNullOrEmpty(_currentProjectFilePath))
         {
+            NotifyAssetCategoryBindings();
             return;
         }
         string? projectDir = Path.GetDirectoryName(_currentProjectFilePath);
         if (string.IsNullOrEmpty(projectDir))
         {
+            NotifyAssetCategoryBindings();
             return;
         }
         string assetsDir = Path.Combine(projectDir, "assets");
         if (!Directory.Exists(assetsDir))
         {
+            NotifyAssetCategoryBindings();
             return;
         }
 
         foreach (string file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
         {
             string ext = Path.GetExtension(file).ToLowerInvariant();
-            if (ext is not (".png" or ".jpg" or ".jpeg" or ".wav" or ".ogg"))
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".wav" or ".ogg"))
             {
                 continue;
             }
             string rel = Path.GetRelativePath(projectDir, file).Replace('\\', '/');
-            string kind = rel.Contains("/bg/", StringComparison.OrdinalIgnoreCase)
-                ? "bg"
+            string fileName = Path.GetFileName(file);
+            bool isAudio = ext is ".wav" or ".ogg";
+            string kind = isAudio
+                ? "audio"
                 : rel.Contains("/characters/", StringComparison.OrdinalIgnoreCase)
                     ? "character"
-                    : "audio";
+                    : "bg";
+            string badge = kind switch
+            {
+                "bg" => "CG",
+                "character" => "SPRITE",
+                _ => fileName.StartsWith("bgm", StringComparison.OrdinalIgnoreCase)
+                    ? "BGM"
+                    : fileName.StartsWith("voice", StringComparison.OrdinalIgnoreCase)
+                        ? "VOICE"
+                        : "SFX",
+            };
             long len = new FileInfo(file).Length;
             string sizeLabel = len >= 1024 ? $"{len / 1024.0:F1} KB" : $"{len} B";
 
             ImageSource? thumb = null;
-            if (ext is ".png" or ".jpg" or ".jpeg")
+            if (!isAudio)
             {
                 try
                 {
                     var bmp = new BitmapImage();
                     bmp.BeginInit();
                     bmp.UriSource = new Uri(file, UriKind.Absolute);
-                    bmp.DecodePixelWidth = 140;
+                    bmp.DecodePixelWidth = 160;
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
                     bmp.EndInit();
                     bmp.Freeze();
@@ -1146,8 +1222,27 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                 }
             }
 
-            ProjectAssets.Add(new AssetTileItem(rel, Path.GetFileName(file), kind, sizeLabel, thumb));
+            _allProjectAssets.Add(new AssetTileItem(
+                rel,
+                fileName,
+                kind,
+                badge,
+                sizeLabel,
+                thumb,
+                thumb is null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed,
+                kind == "character" ? Stretch.Uniform : Stretch.UniformToFill));
         }
+
+        // 按「背景 CG -> 角色立绘 -> 音频」稳定排序，方便查找
+        _allProjectAssets.Sort((a, b) =>
+        {
+            int rankA = a.Kind switch { "bg" => 0, "character" => 1, _ => 2 };
+            int rankB = b.Kind switch { "bg" => 0, "character" => 1, _ => 2 };
+            int cmp = rankA.CompareTo(rankB);
+            return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.FileName, b.FileName);
+        });
+        ApplyAssetCategoryFilter();
+        NotifyAssetCategoryBindings();
     }
 
     private void PopulateFlowAndAssist(JsonElement root)

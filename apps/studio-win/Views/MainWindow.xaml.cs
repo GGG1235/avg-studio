@@ -290,6 +290,14 @@ public sealed partial class MainWindow : Window
 
     private void OnResetSkinClick(object sender, RoutedEventArgs e) => _store.ResetInGameUiSkin();
 
+    private void OnAssetCategoryClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string category })
+        {
+            _store.SetAssetCategory(category);
+        }
+    }
+
     private void OnLaunchStandalonePlayerClick(object sender, RoutedEventArgs e) => _store.LaunchStandalonePlayer();
 
     private void OnSelectFragmentClick(object sender, RoutedEventArgs e)

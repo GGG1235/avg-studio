@@ -732,9 +732,43 @@
               </Border>
             </TabItem>
 
-            <!-- Tab 4: 实时缩略图素材库（点击任意卡片一键插入场景/立绘/音频积木） -->
+            <!-- Tab 4: 实时缩略图素材库（支持按背景/立绘/音频分类筛选，点击任意卡片一键插入剧本） -->
             <TabItem Header="{Binding [tab.assets]}" Style="{StaticResource StudioTabItemStyle}">
               <DockPanel Margin="0,8,0,0">
+                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                  <Button Content="{Binding AssetCatAllLabel}"
+                          Tag="all"
+                          Style="{StaticResource PillButtonStyle}"
+                          BorderBrush="{Binding AssetCatAllBorderHex}"
+                          Padding="10,4"
+                          FontSize="11"
+                          Margin="0,0,6,4"
+                          Click="OnAssetCategoryClick" />
+                  <Button Content="{Binding AssetCatBgLabel}"
+                          Tag="bg"
+                          Style="{StaticResource PillButtonStyle}"
+                          BorderBrush="{Binding AssetCatBgBorderHex}"
+                          Padding="10,4"
+                          FontSize="11"
+                          Margin="0,0,6,4"
+                          Click="OnAssetCategoryClick" />
+                  <Button Content="{Binding AssetCatCharacterLabel}"
+                          Tag="character"
+                          Style="{StaticResource PillButtonStyle}"
+                          BorderBrush="{Binding AssetCatCharacterBorderHex}"
+                          Padding="10,4"
+                          FontSize="11"
+                          Margin="0,0,6,4"
+                          Click="OnAssetCategoryClick" />
+                  <Button Content="{Binding AssetCatAudioLabel}"
+                          Tag="audio"
+                          Style="{StaticResource PillButtonStyle}"
+                          BorderBrush="{Binding AssetCatAudioBorderHex}"
+                          Padding="10,4"
+                          FontSize="11"
+                          Margin="0,0,0,4"
+                          Click="OnAssetCategoryClick" />
+                </WrapPanel>
                 <TextBlock DockPanel.Dock="Top"
                            Text="{Binding [assets.insert_hint]}"
                            Foreground="{StaticResource TextMutedBrush}"
@@ -755,18 +789,31 @@
                                 Padding="6"
                                 Margin="0,0,8,8">
                           <StackPanel>
-                            <Border Height="68"
+                            <Border Height="72"
                                     Background="#18000000"
                                     CornerRadius="5"
                                     ClipToBounds="True"
                                     Margin="0,0,0,6">
                               <Grid>
-                                <TextBlock Text="{Binding Kind}"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           FontSize="11"
+                                <TextBlock Text="{Binding KindBadge}"
+                                           Visibility="{Binding PlaceholderVisibility}"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center" />
-                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                <Image Source="{Binding Thumbnail}" Stretch="{Binding ThumbnailStretch}" />
+                                <Border HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Background="#AA0F121A"
+                                        CornerRadius="4"
+                                        Padding="5,1"
+                                        Margin="4">
+                                  <TextBlock Text="{Binding KindBadge}"
+                                             Foreground="#E5E7EB"
+                                             FontSize="9"
+                                             FontWeight="SemiBold" />
+                                </Border>
                               </Grid>
                             </Border>
                             <TextBlock Text="{Binding FileName}"
