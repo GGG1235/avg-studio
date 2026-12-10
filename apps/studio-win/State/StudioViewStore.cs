@@ -1,8 +1,11 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text.Json;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using AvgStudio.Win.Interop;
 
 namespace AvgStudio.Win.State;
@@ -36,6 +39,21 @@ public sealed record FlowNodeCard(
 /// 叙事流程图节点之间的平滑贝塞尔连线几何数据。
 /// </summary>
 public sealed record FlowEdgeCurve(Geometry PathGeometry);
+
+/// <summary>
+/// 当前章节内可切换的剧本片段标签项。
+/// </summary>
+public sealed record FragmentTabItem(string FragmentId, string Name, bool IsActive);
+
+/// <summary>
+/// 素材库中的单个资源缩略图卡片（支持 PNG/JPG/WebP 实时缩略图与音频条目）。
+/// </summary>
+public sealed record AssetTileItem(
+    string RelativeUri,
+    string FileName,
+    string Kind,
+    string SizeLabel,
+    ImageSource? Thumbnail);
 
 /// <summary>
 /// Windows 原生壳视图状态仓库：驱动 M2 全量 28 种积木、4 套 11 槽位主题、叙事流程图静态诊断与九宫格智能检查器。
@@ -96,6 +114,10 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     public ObservableCollection<FlowNodeCard> FlowNodes { get; } = [];
 
     public ObservableCollection<FlowEdgeCurve> FlowEdges { get; } = [];
+
+    public ObservableCollection<FragmentTabItem> Fragments { get; } = [];
+
+    public ObservableCollection<AssetTileItem> ProjectAssets { get; } = [];
 
     public ObservableCollection<string> SpeakerSuggestions { get; } = [];
 
@@ -498,6 +520,101 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>
+    /// 切换当前正在编辑的剧本片段（支持从顶部片段标签或叙事地图节点直接跳转）。
+    /// </summary>
+    public void SelectFragment(string fragmentId)
+    {
+        if (string.IsNullOrWhiteSpace(fragmentId) || _activeFragmentId == fragmentId)
+        {
+            return;
+        }
+        _activeFragmentId = fragmentId;
+        _selectedBlock = null;
+        ReloadFromCoreSnapshot();
+    }
+
+    /// <summary>
+    /// 点击素材库缩略图卡片，按资产类型一键插入对应场景/立绘/音频积木。
+    /// </summary>
+    public void InsertAssetTile(AssetTileItem tile)
+    {
+        string id = $"blk-asset-{_revision + 1}";
+        object payload = tile.Kind switch
+        {
+            "bg" => new
+            {
+                type = "scene",
+                id,
+                scene_id = Path.GetFileNameWithoutExtension(tile.FileName),
+                background_uri = tile.RelativeUri,
+                transition_ms = 500
+            },
+            "character" => new
+            {
+                type = "characterStage",
+                id,
+                character_id = Path.GetFileNameWithoutExtension(tile.FileName),
+                portrait_uri = tile.RelativeUri,
+                x_percent = 50.0,
+                y_percent = 58.0,
+                scale = 1.0
+            },
+            _ => new
+            {
+                type = "sound",
+                id,
+                channel = "bgm",
+                audio_uri = tile.RelativeUri,
+                loop_playback = true
+            },
+        };
+
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "insert_block",
+                chapter_id = _activeChapterId,
+                fragment_id = _activeFragmentId,
+                index = Blocks.Count,
+                block = payload
+            },
+            reloadList: true);
+    }
+
+    /// <summary>
+    /// 直接唤起同仓库编译好的 6 MB 独立桌面播放器试玩当前工程。
+    /// </summary>
+    public void LaunchStandalonePlayer()
+    {
+        string? projectDir = !string.IsNullOrEmpty(_currentProjectFilePath)
+            ? Path.GetDirectoryName(_currentProjectFilePath)
+            : null;
+        if (string.IsNullOrEmpty(projectDir))
+        {
+            return;
+        }
+
+        string? dir = AppContext.BaseDirectory;
+        for (int depth = 0; depth < 7 && !string.IsNullOrEmpty(dir); depth++)
+        {
+            string releaseExe = Path.Combine(dir, "target", "release", "avg-player-desktop.exe");
+            string debugExe = Path.Combine(dir, "target", "debug", "avg-player-desktop.exe");
+            string? exe = File.Exists(releaseExe) ? releaseExe : File.Exists(debugExe) ? debugExe : null;
+            if (exe is not null)
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = $"--project \"{projectDir}\"",
+                    UseShellExecute = false
+                });
+                return;
+            }
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+    }
+
     public void ApplyStageMatrix(float xPercent, float yPercent, float scale)
     {
         if (_selectedBlock is null)
@@ -694,22 +811,47 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         _redoCount = root.GetProperty("redo_count").GetInt32();
 
         Blocks.Clear();
+        Fragments.Clear();
         JsonElement chapters = root.GetProperty("project").GetProperty("chapters");
         if (chapters.GetArrayLength() > 0)
         {
             JsonElement firstChapter = chapters[0];
             _activeChapterId = firstChapter.GetProperty("id").GetString() ?? "ch-01";
-            JsonElement firstFrag = firstChapter.GetProperty("fragments")[0];
-            _activeFragmentId = firstFrag.GetProperty("id").GetString() ?? "frag-main";
-            JsonElement blocks = firstFrag.GetProperty("blocks");
-            int lineNum = 1;
-            foreach (JsonElement blk in blocks.EnumerateArray())
+            JsonElement frags = firstChapter.GetProperty("fragments");
+            JsonElement? activeFrag = null;
+            foreach (JsonElement frag in frags.EnumerateArray())
             {
-                Blocks.Add(ParseBlockRow(blk, lineNum));
-                lineNum++;
+                string fid = frag.GetProperty("id").GetString() ?? "frag-main";
+                if (fid == _activeFragmentId)
+                {
+                    activeFrag = frag;
+                }
+            }
+            if (activeFrag is null && frags.GetArrayLength() > 0)
+            {
+                activeFrag = frags[0];
+                _activeFragmentId = activeFrag.Value.GetProperty("id").GetString() ?? "frag-main";
+            }
+
+            foreach (JsonElement frag in frags.EnumerateArray())
+            {
+                string fid = frag.GetProperty("id").GetString() ?? "frag-main";
+                string fname = frag.GetProperty("name").GetString() ?? fid;
+                Fragments.Add(new FragmentTabItem(fid, fname, fid == _activeFragmentId));
+            }
+
+            if (activeFrag is JsonElement selectedFrag)
+            {
+                int lineNum = 1;
+                foreach (JsonElement blk in selectedFrag.GetProperty("blocks").EnumerateArray())
+                {
+                    Blocks.Add(ParseBlockRow(blk, lineNum));
+                    lineNum++;
+                }
             }
         }
         Notify(nameof(BlockCountLabel));
+        ScanProjectAssets();
 
         PopulateFlowAndAssist(root);
 
@@ -724,6 +866,64 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             SelectedBlock = Blocks.FirstOrDefault(b => b.BlockId == prevSelectedId);
         }
         Notify(nameof(StatusText));
+    }
+
+    private void ScanProjectAssets()
+    {
+        ProjectAssets.Clear();
+        if (string.IsNullOrEmpty(_currentProjectFilePath))
+        {
+            return;
+        }
+        string? projectDir = Path.GetDirectoryName(_currentProjectFilePath);
+        if (string.IsNullOrEmpty(projectDir))
+        {
+            return;
+        }
+        string assetsDir = Path.Combine(projectDir, "assets");
+        if (!Directory.Exists(assetsDir))
+        {
+            return;
+        }
+
+        foreach (string file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
+        {
+            string ext = Path.GetExtension(file).ToLowerInvariant();
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".wav" or ".ogg"))
+            {
+                continue;
+            }
+            string rel = Path.GetRelativePath(projectDir, file).Replace('\\', '/');
+            string kind = rel.Contains("/bg/", StringComparison.OrdinalIgnoreCase)
+                ? "bg"
+                : rel.Contains("/characters/", StringComparison.OrdinalIgnoreCase)
+                    ? "character"
+                    : "audio";
+            long len = new FileInfo(file).Length;
+            string sizeLabel = len >= 1024 ? $"{len / 1024.0:F1} KB" : $"{len} B";
+
+            ImageSource? thumb = null;
+            if (ext is ".png" or ".jpg" or ".jpeg")
+            {
+                try
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(file, UriKind.Absolute);
+                    bmp.DecodePixelWidth = 140;
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    thumb = bmp;
+                }
+                catch
+                {
+                    thumb = null;
+                }
+            }
+
+            ProjectAssets.Add(new AssetTileItem(rel, Path.GetFileName(file), kind, sizeLabel, thumb));
+        }
     }
 
     private void PopulateFlowAndAssist(JsonElement root)

@@ -155,5 +155,10 @@
   "filter.saturation": "色彩饱和",
   "filter.temperature": "冷暖色温",
   "filter.reset": "重置滤镜",
-  "flow.entry_badge": "流程入口"
+  "flow.entry_badge": "流程入口",
+  "tab.assets": "素材库",
+  "toolbar.run_player": "独立试玩",
+  "toolbar.appearance_toggle": "深 / 浅",
+  "assets.empty": "当前工程 assets/ 目录暂无素材",
+  "assets.insert_hint": "点击素材卡片一键插入到当前剧本"
 }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using AvgStudio.Win.Interop;
 using AvgStudio.Win.State;
 using Microsoft.Win32;
@@ -9,11 +10,12 @@ using Microsoft.Win32;
 namespace AvgStudio.Win.Views;
 
 /// <summary>
-/// Windows 主工作台窗口：装配原生 `StageViewportHost` 并路由菜单、主题、九宫格锚点及检查器事件至 `StudioViewStore`。
+/// Windows 主工作台窗口：装配原生 `StageViewportHost`、Win11 毛玻璃深浅外观切换、多片段导航、素材库缩略图与实时调色滑块。
 /// </summary>
 public sealed partial class MainWindow : Window
 {
     private readonly StudioViewStore _store;
+    private bool _isDarkMode = true;
 
     public MainWindow(StudioViewStore store)
     {
@@ -21,7 +23,7 @@ public sealed partial class MainWindow : Window
         _store = store;
         DataContext = _store;
         ViewportContainer.Child = new StageViewportHost(_store);
-        SourceInitialized += (_, _) => Win11Backdrop.ApplyDarkGlassBackdrop(this);
+        SourceInitialized += (_, _) => Win11Backdrop.ApplyGlassBackdrop(this, _isDarkMode);
         PreviewKeyDown += OnWindowKeyDown;
         Closed += (_, _) => _store.Dispose();
     }
@@ -245,6 +247,74 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnResetFiltersClick(object sender, RoutedEventArgs e) => _store.ResetPreviewFilters();
+
+    private void OnLaunchStandalonePlayerClick(object sender, RoutedEventArgs e) => _store.LaunchStandalonePlayer();
+
+    private void OnSelectFragmentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string fragmentId })
+        {
+            _store.SelectFragment(fragmentId);
+        }
+    }
+
+    private void OnFlowNodeClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: FlowNodeCard card })
+        {
+            _store.SelectFragment(card.FragmentId);
+        }
+    }
+
+    private void OnAssetTileClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AssetTileItem tile })
+        {
+            _store.InsertAssetTile(tile);
+        }
+    }
+
+    /// <summary>
+    /// 一键热切换深色毛玻璃与浅色雅致毛玻璃工作台外观（同步更新 Win11 DWM 标题栏与全部共享画刷）。
+    /// </summary>
+    private void OnToggleAppearanceClick(object sender, RoutedEventArgs e)
+    {
+        _isDarkMode = !_isDarkMode;
+        Win11Backdrop.ApplyGlassBackdrop(this, _isDarkMode);
+
+        if (_isDarkMode)
+        {
+            SetBrushColor("BgCanvasBrush", "#B80D0F14");
+            SetBrushColor("BgHeaderBrush", "#A613161D");
+            SetBrushColor("BgSurfaceBrush", "#9E171A23");
+            SetBrushColor("BgInputBrush", "#88101218");
+            SetBrushColor("BorderHairlineBrush", "#1EFFFFFF");
+            SetBrushColor("TextPrimaryBrush", "#F3F5F9");
+            SetBrushColor("TextSecondaryBrush", "#9DA5B6");
+            SetBrushColor("TextMutedBrush", "#6B7385");
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F3F5F9"));
+        }
+        else
+        {
+            SetBrushColor("BgCanvasBrush", "#CCF4F5F8");
+            SetBrushColor("BgHeaderBrush", "#D8FFFFFF");
+            SetBrushColor("BgSurfaceBrush", "#D4FFFFFF");
+            SetBrushColor("BgInputBrush", "#E6F8FAFC");
+            SetBrushColor("BorderHairlineBrush", "#220F172A");
+            SetBrushColor("TextPrimaryBrush", "#18181B");
+            SetBrushColor("TextSecondaryBrush", "#52525B");
+            SetBrushColor("TextMutedBrush", "#71717A");
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#18181B"));
+        }
+    }
+
+    private void SetBrushColor(string key, string hex)
+    {
+        if (TryFindResource(key) is SolidColorBrush brush && !brush.IsFrozen)
+        {
+            brush.Color = (Color)ColorConverter.ConvertFromString(hex);
+        }
+    }
 
     private void OnMinimizeWindowClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
