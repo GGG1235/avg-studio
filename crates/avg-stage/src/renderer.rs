@@ -1,14 +1,13 @@
-//! `wgpu` 硬件加速 2D 舞台渲染器（同时支持原生 `HWND` / `NSView` 表面直通与无头离屏测试渲染）。
-//!
-//! 设计要点：
-//! 1. 预分配定长 GPU 实例缓冲、CPU 实例暂存 `Vec` 与文本拼接复用 `String`，使每帧 `render_surface_frame` 保持零堆分配。
-//! 2. 背景层、角色立绘、对话框半透明底板以及 `cosmic-text` 图集字形合并为单次实例化绘制（1 次 DrawCall）。
+//! `wgpu` 硬件加速 2D 舞台渲染器（含多层视差、GPU 环境粒子、单 Pass 融合滤镜/转场及零开销恒等旁路）。
 
 use crate::StageState;
+use crate::particles::emit_particles_into_scratch;
 use crate::pipeline::{
-    MAX_STAGE_QUADS, QuadInstance, StageGpuResources, StageUniforms, create_stage_gpu_resources,
+    MAX_STAGE_QUADS, PostProcessUniforms, QuadInstance, StageGpuResources, StageUniforms,
+    allocate_post_target, create_stage_gpu_resources,
 };
 use crate::typography::TypographyAtlas;
+use avg_schema::{CurtainMode, DialogueStyleKind};
 use raw_window_handle::{
     AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, HandleError, HasDisplayHandle,
     HasWindowHandle, RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -41,7 +40,6 @@ pub enum StageRenderError {
     SurfaceAcquire(String),
 }
 
-/// 包装外部宿主传入的原生窗口句柄以安全创建 `'static` 生命周期的 `wgpu::Surface`。
 struct ForeignWindowTarget {
     raw_window: RawWindowHandle,
     raw_display: RawDisplayHandle,
@@ -75,6 +73,7 @@ pub struct StageGpuRenderer {
     target_format: wgpu::TextureFormat,
     width: u32,
     height: u32,
+    frame_counter: u64,
     gpu: StageGpuResources,
     typography: TypographyAtlas,
     instance_scratch: Vec<QuadInstance>,
@@ -157,16 +156,19 @@ impl StageGpuRenderer {
         ))
         .map_err(|err| StageRenderError::RequestDevice(err.to_string()))?;
 
+        let w = width.max(1);
+        let h = height.max(1);
         let target_format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let gpu = create_stage_gpu_resources(&device, target_format);
+        let gpu = create_stage_gpu_resources(&device, target_format, w, h);
         Ok(Self {
             device,
             queue,
             surface: None,
             surface_config: None,
             target_format,
-            width: width.max(1),
-            height: height.max(1),
+            width: w,
+            height: h,
+            frame_counter: 0,
             gpu,
             typography: TypographyAtlas::new_with_system_fallback(),
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
@@ -222,7 +224,7 @@ impl StageGpuRenderer {
         };
         surface.configure(&device, &config);
 
-        let gpu = create_stage_gpu_resources(&device, format);
+        let gpu = create_stage_gpu_resources(&device, format, width, height);
         Ok(Self {
             device,
             queue,
@@ -231,6 +233,7 @@ impl StageGpuRenderer {
             target_format: format,
             width,
             height,
+            frame_counter: 0,
             gpu,
             typography: TypographyAtlas::new_with_system_fallback(),
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
@@ -238,7 +241,7 @@ impl StageGpuRenderer {
         })
     }
 
-    /// 调整渲染视口物理像素尺寸并重配交换链。
+    /// 调整渲染视口物理像素尺寸并按需重新分配 Ping-Pong 后处理纹理（非每帧路径）。
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -250,9 +253,20 @@ impl StageGpuRenderer {
             cfg.height = height;
             surface.configure(&self.device, cfg);
         }
+        if self.gpu.post_target.width != width || self.gpu.post_target.height != height {
+            self.gpu.post_target = allocate_post_target(
+                &self.device,
+                self.target_format,
+                width,
+                height,
+                &self.gpu.post_bgl,
+                &self.gpu.post_uniform_buffer,
+                &self.gpu.post_sampler,
+            );
+        }
     }
 
-    /// 将当前 `StageState` 渲染并提交到绑定的原生窗口表面（单次 DrawCall，零每帧堆分配）。
+    /// 将当前 `StageState` 渲染并提交到绑定的原生窗口表面（未开滤镜/转场时单 Pass 直出，零每帧堆分配）。
     pub fn render_surface_frame(&mut self, state: &StageState) -> Result<(), StageRenderError> {
         let Some(surface) = &self.surface else {
             return Ok(());
@@ -260,23 +274,22 @@ impl StageGpuRenderer {
         let frame = surface
             .get_current_texture()
             .map_err(|err| StageRenderError::SurfaceAcquire(err.to_string()))?;
-        let view = frame
+        let final_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let instance_count = self.prepare_gpu_buffers(state);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("avg-stage-surface-encoder"),
             });
-        self.encode_render_pass(&mut encoder, &view, instance_count);
+        self.encode_full_frame(&mut encoder, state, &final_view);
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
         Ok(())
     }
 
-    /// 在无头离屏纹理上执行完整 GPU 渲染并读回 RGBA 字节（供自动化回归测试及存档缩略图截取）。
+    /// 在无头离屏纹理上执行完整 GPU 渲染（含滤镜与转场 Pass）并读回 RGBA 字节。
     pub fn render_headless_rgba(&mut self, state: &StageState) -> Vec<u8> {
         let offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("avg-stage-offscreen"),
@@ -292,9 +305,8 @@ impl StageGpuRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
+        let final_view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let instance_count = self.prepare_gpu_buffers(state);
         let unpadded_bytes = self.width * RGBA_BYTES_PER_PIXEL;
         let padded_bytes =
             unpadded_bytes.div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -310,7 +322,7 @@ impl StageGpuRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("avg-stage-headless-encoder"),
             });
-        self.encode_render_pass(&mut encoder, &view, instance_count);
+        self.encode_full_frame(&mut encoder, state, &final_view);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &offscreen,
@@ -350,12 +362,52 @@ impl StageGpuRenderer {
         rgba
     }
 
-    fn prepare_gpu_buffers(&mut self, state: &StageState) -> u32 {
+    fn encode_full_frame(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        state: &StageState,
+        final_view: &wgpu::TextureView,
+    ) {
+        self.frame_counter = self.frame_counter.wrapping_add(1);
+        let time_sec = (self.frame_counter as f32) / 60.0;
+        let instance_count = self.prepare_gpu_buffers(state, time_sec);
+
+        // 严格遵守性能规范 9.2：全部 22 项滤镜处于恒等值且无激活转场时，直接向最终目标单 Pass 渲染，0 额外开销。
+        let needs_post_pass =
+            !state.camera_filters.is_identity() || state.active_transition.is_some();
+
+        if !needs_post_pass {
+            self.encode_stage_pass(encoder, final_view, instance_count);
+            return;
+        }
+
+        let pp_uniforms = PostProcessUniforms::from_stage(
+            &state.camera_filters,
+            state.active_transition,
+            self.width as f32,
+            self.height as f32,
+            time_sec,
+        );
+        self.queue.write_buffer(
+            &self.gpu.post_uniform_buffer,
+            0,
+            bytemuck::bytes_of(&pp_uniforms),
+        );
+
+        self.encode_stage_pass(encoder, &self.gpu.post_target.view, instance_count);
+        self.encode_post_pass(encoder, final_view);
+    }
+
+    fn prepare_gpu_buffers(&mut self, state: &StageState, time_sec: f32) -> u32 {
         let w = self.width as f32;
         let h = self.height as f32;
+        let zoom = state.camera_zoom.max(0.2);
+        let cam_dx = state.camera_offset[0];
+        let cam_dy = state.camera_offset[1];
 
         self.instance_scratch.clear();
 
+        // 1. 多层视差复合背景与基础场景底色
         let bg_color = if state.background_scene_id.is_some() {
             [0.10, 0.16, 0.26, 1.0]
         } else {
@@ -363,32 +415,92 @@ impl StageGpuRenderer {
         };
         self.push_quad([0.0, 0.0, w, h], [0.0, 0.0, 0.0, 0.0], bg_color, 0.0);
 
-        for portrait in &state.portraits {
-            let pw = w * 0.22;
-            let ph = h * 0.72;
-            let px = (portrait.x_percent / 100.0) * w - pw * 0.5;
-            let py = (portrait.y_percent / 100.0) * h - ph * 0.5;
+        for (layer_idx, layer) in state.parallax_layers.iter().enumerate() {
+            let parallax_x =
+                state.mouse_norm_offset[0] * state.mouse_parallax_amplitude * layer.parallax_factor;
+            let parallax_y =
+                state.mouse_norm_offset[1] * state.mouse_parallax_amplitude * layer.parallax_factor;
+            let shade = (0.14 + (layer_idx as f32) * 0.06).min(0.45);
             self.push_quad(
-                [px, py, pw, ph],
+                [parallax_x - cam_dx, parallax_y - cam_dy, w * zoom, h * zoom],
                 [0.0, 0.0, 0.0, 0.0],
-                [0.28, 0.52, 0.78, 0.92],
+                [shade * 0.7, shade * 0.9, shade * 1.2, 0.45],
                 0.0,
             );
         }
 
-        if let Some(dlg) = &state.dialogue {
-            let margin = w * 0.05;
-            let box_y = h * 0.68;
-            let box_w = (w - margin * 2.0).max(64.0);
-            let box_h = (h * 0.26).max(48.0);
+        // 2. 在场角色立绘（应用说话人焦点规则自动高亮/压暗及缩放）
+        let active_speaker = state.dialogue.as_ref().and_then(|d| d.speaker.as_deref());
+        for portrait in &state.portraits {
+            let is_speaking =
+                active_speaker.is_some_and(|s| s.eq_ignore_ascii_case(&portrait.character_id));
+            let (dim_mult, focus_scale) = match state.speaker_focus_rule {
+                Some((true, dim_factor)) if active_speaker.is_some() => {
+                    if is_speaking {
+                        (1.0, 1.04)
+                    } else {
+                        (dim_factor.clamp(0.25, 1.0), 0.98)
+                    }
+                }
+                _ => (1.0, 1.0),
+            };
+
+            let total_scale = portrait.scale * focus_scale * zoom;
+            let pw = w * 0.22 * total_scale;
+            let ph = h * 0.72 * total_scale;
+            let px = (portrait.x_percent / 100.0) * w - pw * 0.5 - cam_dx;
+            let py = (portrait.y_percent / 100.0) * h - ph * 0.5 - cam_dy;
             self.push_quad(
-                [margin, box_y, box_w, box_h],
+                [px, py, pw, ph],
                 [0.0, 0.0, 0.0, 0.0],
-                [0.04, 0.05, 0.08, 0.84],
+                [0.28 * dim_mult, 0.52 * dim_mult, 0.78 * dim_mult, 0.92],
+                0.0,
+            );
+        }
+
+        // 3. 确定性环境 GPU 粒子实例
+        if let Some((preset, intensity)) = state.active_particles {
+            emit_particles_into_scratch(
+                preset,
+                intensity,
+                time_sec,
+                w,
+                h,
+                &mut self.instance_scratch,
+            );
+        }
+
+        // 4. 电影宽银幕黑边或全屏幕布
+        if let Some((closed, mode, rgba)) = state.curtain
+            && closed
+        {
+            match mode {
+                CurtainMode::FullScreen => {
+                    self.push_quad([0.0, 0.0, w, h], [0.0, 0.0, 0.0, 0.0], rgba, 0.0);
+                }
+                CurtainMode::CinematicLetterbox => {
+                    let bar_h = h * 0.11;
+                    self.push_quad([0.0, 0.0, w, bar_h], [0.0, 0.0, 0.0, 0.0], rgba, 0.0);
+                    self.push_quad([0.0, h - bar_h, w, bar_h], [0.0, 0.0, 0.0, 0.0], rgba, 0.0);
+                }
+            }
+        }
+
+        // 5. Visual UI 主题化对话框（仅在非演出段锁定隐藏态时显示）与 `cosmic-text` 字形图集
+        let hide_hud = state
+            .active_performance
+            .as_ref()
+            .is_some_and(|seg| !seg.paused);
+        if !hide_hud && let Some(dlg) = &state.dialogue {
+            let (box_color, text_color) = state.active_theme.stage_palette();
+            let (box_x, box_y, box_w, box_h) = compute_dialogue_rect(state.dialogue_style, w, h);
+            self.push_quad(
+                [box_x, box_y, box_w, box_h],
+                [0.0, 0.0, 0.0, 0.0],
+                box_color,
                 0.0,
             );
 
-            // 原地复用预分配的 `display_line_scratch` 拼接台词，保证帧循环零字符串堆分配。
             self.display_line_scratch.clear();
             if let Some(spk) = &dlg.speaker
                 && !spk.is_empty()
@@ -400,9 +512,9 @@ impl StageGpuRenderer {
             let text_pad = 24.0;
             let shaped = self.typography.shape_or_reuse(
                 &self.display_line_scratch,
-                margin + text_pad,
+                box_x + text_pad,
                 box_y + text_pad,
-                (box_w - text_pad * 2.0) as u32,
+                (box_w - text_pad * 2.0).max(32.0) as u32,
             );
 
             let speaker_prefix_len = dlg.speaker.as_ref().map_or(0, |s| {
@@ -421,7 +533,7 @@ impl StageGpuRenderer {
                 self.instance_scratch.push(QuadInstance {
                     rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
                     uv_rect: [g.u0, g.v0, g.u_width, g.v_height],
-                    color: [0.95, 0.96, 0.98, 1.0],
+                    color: text_color,
                     mode: 1.0,
                 });
             }
@@ -483,7 +595,7 @@ impl StageGpuRenderer {
         }
     }
 
-    fn encode_render_pass(
+    fn encode_stage_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
@@ -509,6 +621,50 @@ impl StageGpuRenderer {
             pass.set_bind_group(0, &self.gpu.bind_group, &[]);
             pass.set_vertex_buffer(0, self.gpu.instance_buffer.slice(..));
             pass.draw(0..6, 0..instance_count);
+        }
+    }
+
+    fn encode_post_pass(&self, encoder: &mut wgpu::CommandEncoder, final_view: &wgpu::TextureView) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("avg-stage-post-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: final_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+
+        pass.set_pipeline(&self.gpu.post_pipeline);
+        pass.set_bind_group(0, &self.gpu.post_target.bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+fn compute_dialogue_rect(style: DialogueStyleKind, w: f32, h: f32) -> (f32, f32, f32, f32) {
+    match style {
+        DialogueStyleKind::BottomAdv | DialogueStyleKind::HandwrittenNote => {
+            let m = w * 0.05;
+            (m, h * 0.68, (w - m * 2.0).max(64.0), (h * 0.26).max(48.0))
+        }
+        DialogueStyleKind::CinematicCentered => {
+            let m = w * 0.14;
+            (m, h * 0.78, (w - m * 2.0).max(64.0), (h * 0.14).max(40.0))
+        }
+        DialogueStyleKind::ComicBubble => (
+            w * 0.12,
+            h * 0.14,
+            (w * 0.42).max(64.0),
+            (h * 0.24).max(48.0),
+        ),
+        DialogueStyleKind::FullScreenNvl => {
+            let m = w * 0.08;
+            (m, h * 0.08, (w - m * 2.0).max(64.0), (h * 0.84).max(64.0))
         }
     }
 }

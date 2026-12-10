@@ -1,13 +1,14 @@
-//! 独立桌面游戏包导出流水线（封装 `.avgpak` 加密容器并配对轻量原生播放器空壳）。
+//! 独立桌面游戏包导出流水线（封装 `.avgpak` 加密容器、11 大系统 UI 槽位文档及轻量原生播放器空壳）。
 
 use crate::commands::StudioError;
+use crate::default_shell::build_default_shell_documents;
 use avg_schema::{Project, StoryBlock};
 use avg_vfs::{AvgpakBuilder, standalone_release_master_key};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 将工程 JSON 与实际存在的本地引用素材打包为加密 `game.avgpak`，并尝试复制独立原生播放器可执行文件。
+/// 将工程 JSON、11 个系统槽位主题化 Visual UI 文档与本地引用素材打包为加密 `game.avgpak`。
 pub(crate) fn export_standalone_package(
     project: &Project,
     project_root: Option<&Path>,
@@ -19,6 +20,14 @@ pub(crate) fn export_standalone_package(
     let project_bytes =
         serde_json::to_vec_pretty(project).map_err(|err| std::io::Error::other(err.to_string()))?;
     builder.add_file("project.json", project_bytes);
+
+    // 将当前激活主题下的全部 11 个标准系统槽位声明式文档一并加密封入包内。
+    for doc in build_default_shell_documents(project.active_theme) {
+        let doc_bytes = serde_json::to_vec_pretty(&doc)
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        let slot_slug = format!("{:?}", doc.slot).to_lowercase();
+        builder.add_file(format!("ui/slots/{slot_slug}.json"), doc_bytes);
+    }
 
     if let Some(root) = project_root {
         let mut referenced_uris = BTreeSet::new();
@@ -40,8 +49,6 @@ pub(crate) fn export_standalone_package(
     let pak_path = output_dir.join("game.avgpak");
     let master_key = standalone_release_master_key();
     builder.write_to_file(&pak_path, &master_key)?;
-
-    // 若同级构建目录中已编译出轻量独立播放器二进制，则自动复制至导出目录实现开箱即玩。
     copy_prebuilt_player_if_present(output_dir, &project.name);
 
     Ok(pak_path)
@@ -53,17 +60,39 @@ fn collect_asset_uris(blocks: &[StoryBlock], out: &mut BTreeSet<String>) {
             StoryBlock::Dialogue {
                 voice_uri: Some(uri),
                 ..
-            } if !uri.is_empty() => {
-                out.insert(uri.clone());
+            } => {
+                if !uri.is_empty() {
+                    out.insert(uri.clone());
+                }
             }
-            StoryBlock::Scene { background_uri, .. } if !background_uri.is_empty() => {
-                out.insert(background_uri.clone());
+            StoryBlock::Scene {
+                background_uri,
+                parallax_layers,
+                ..
+            } => {
+                if !background_uri.is_empty() {
+                    out.insert(background_uri.clone());
+                }
+                for layer in parallax_layers {
+                    if !layer.image_uri.is_empty() {
+                        out.insert(layer.image_uri.clone());
+                    }
+                }
             }
-            StoryBlock::CharacterStage { portrait_uri, .. } if !portrait_uri.is_empty() => {
-                out.insert(portrait_uri.clone());
+            StoryBlock::CharacterStage { portrait_uri, .. } => {
+                if !portrait_uri.is_empty() {
+                    out.insert(portrait_uri.clone());
+                }
             }
-            StoryBlock::Sound { audio_uri, .. } if !audio_uri.is_empty() => {
-                out.insert(audio_uri.clone());
+            StoryBlock::Sound { audio_uri, .. } => {
+                if !audio_uri.is_empty() {
+                    out.insert(audio_uri.clone());
+                }
+            }
+            StoryBlock::Video { video_uri, .. } => {
+                if !video_uri.is_empty() {
+                    out.insert(video_uri.clone());
+                }
             }
             StoryBlock::If {
                 then_blocks,
@@ -73,13 +102,33 @@ fn collect_asset_uris(blocks: &[StoryBlock], out: &mut BTreeSet<String>) {
                 collect_asset_uris(then_blocks, out);
                 collect_asset_uris(else_blocks, out);
             }
+            StoryBlock::PerformanceSegment { keyframes, .. } => {
+                for kf in keyframes {
+                    collect_asset_uris(std::slice::from_ref(&kf.action), out);
+                }
+            }
             StoryBlock::Dialogue { .. }
             | StoryBlock::Narration { .. }
-            | StoryBlock::Scene { .. }
-            | StoryBlock::CharacterStage { .. }
+            | StoryBlock::FloatingText { .. }
+            | StoryBlock::SwitchDialogueStyle { .. }
+            | StoryBlock::Comment { .. }
+            | StoryBlock::DestroyScene { .. }
+            | StoryBlock::RemoveCharacter { .. }
+            | StoryBlock::AnimateSprite { .. }
+            | StoryBlock::PortraitStyleRule { .. }
+            | StoryBlock::Camera { .. }
+            | StoryBlock::ResetCamera { .. }
+            | StoryBlock::Curtain { .. }
+            | StoryBlock::Particle { .. }
+            | StoryBlock::StopSound { .. }
+            | StoryBlock::StopVideo { .. }
             | StoryBlock::Branch { .. }
             | StoryBlock::SetVar { .. }
-            | StoryBlock::Sound { .. } => {}
+            | StoryBlock::Wait { .. }
+            | StoryBlock::CallFragment { .. }
+            | StoryBlock::ReturnToEntry { .. }
+            | StoryBlock::ShowExtensionUi { .. }
+            | StoryBlock::CallExtensionFunction { .. } => {}
         }
     }
 }

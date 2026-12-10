@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{Binding WindowTitle}"
-        Width="1400"
-        Height="860"
+        Width="1440"
+        Height="900"
         Background="#181A1F"
         Foreground="#E6E9EF">
   <DockPanel>
@@ -24,14 +24,26 @@
         <Separator />
         <MenuItem Header="{Binding [menu.edit.insert_dialogue]}" Click="OnInsertDialogueClick" />
         <MenuItem Header="{Binding [menu.edit.insert_narration]}" Click="OnInsertNarrationClick" />
+        <MenuItem Header="{Binding [menu.edit.insert_floating_text]}" Click="OnInsertFloatingTextClick" />
         <MenuItem Header="{Binding [menu.edit.insert_scene]}" Click="OnInsertSceneClick" />
         <MenuItem Header="{Binding [menu.edit.insert_character]}" Click="OnInsertCharacterClick" />
+        <MenuItem Header="{Binding [menu.edit.insert_camera]}" Click="OnInsertCameraClick" />
+        <MenuItem Header="{Binding [menu.edit.insert_curtain]}" Click="OnInsertCurtainClick" />
+        <MenuItem Header="{Binding [menu.edit.insert_particle]}" Click="OnInsertParticleClick" />
         <MenuItem Header="{Binding [menu.edit.insert_branch]}" Click="OnInsertBranchClick" />
         <MenuItem Header="{Binding [menu.edit.insert_if]}" Click="OnInsertIfClick" />
         <MenuItem Header="{Binding [menu.edit.insert_set_var]}" Click="OnInsertSetVarClick" />
         <MenuItem Header="{Binding [menu.edit.insert_sound]}" Click="OnInsertSoundClick" />
+        <MenuItem Header="{Binding [menu.edit.insert_call_fragment]}" Click="OnInsertCallFragmentClick" />
+        <MenuItem Header="{Binding [menu.edit.insert_performance]}" Click="OnInsertPerformanceClick" />
         <Separator />
         <MenuItem Header="{Binding [menu.edit.remove_selected]}" Click="OnRemoveSelectedClick" />
+      </MenuItem>
+      <MenuItem Header="{Binding [menu.theme]}">
+        <MenuItem Header="{Binding [menu.theme.modern_minimal]}" Click="OnThemeModernClick" />
+        <MenuItem Header="{Binding [menu.theme.campus_notes]}" Click="OnThemeCampusClick" />
+        <MenuItem Header="{Binding [menu.theme.comic_ink]}" Click="OnThemeComicClick" />
+        <MenuItem Header="{Binding [menu.theme.classical_folio]}" Click="OnThemeClassicalClick" />
       </MenuItem>
       <MenuItem Header="{Binding [menu.preview]}">
         <MenuItem Header="{Binding [menu.preview.play_from_start]}" Click="OnPlayFromStartClick" />
@@ -53,14 +65,15 @@
       <StatusBarItem Content="{Binding StatusText}" />
     </StatusBar>
 
-    <!-- 主工作区三栏布局：左侧虚拟化积木流、中央 wgpu HWND 硬件视口、右侧智能属性检查器 -->
+    <!-- 主工作区三栏布局 -->
     <Grid Margin="8">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="340" />
+        <ColumnDefinition Width="330" />
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="340" />
       </Grid.ColumnDefinitions>
 
+      <!-- 左侧虚拟化剧本积木流 -->
       <Border Grid.Column="0" Background="#21252B" CornerRadius="6" Padding="10" Margin="0,0,8,0">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top"
@@ -87,19 +100,42 @@
         </DockPanel>
       </Border>
 
-      <!-- 中央舞台预览区：挂载 StageViewportHost 原生 HWND 由 Rust wgpu DirectX 12 直接渲染 -->
-      <Border Grid.Column="1" Background="#0F1115" CornerRadius="6" Padding="12" Margin="0,0,8,0">
-        <DockPanel>
-          <TextBlock DockPanel.Dock="Top"
-                     Text="{Binding [panel.stage.title]}"
-                     FontWeight="SemiBold"
-                     FontSize="14"
-                     Margin="0,0,0,8" />
-          <Border x:Name="ViewportContainer" Background="#000000" CornerRadius="4" />
-        </DockPanel>
-      </Border>
+      <!-- 中央上下分栏：上方 wgpu 硬件视口，下方叙事流程图自动排版与静态诊断列表 -->
+      <Grid Grid.Column="1" Margin="0,0,8,0">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="3*" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-      <!-- 右侧智能检查器 -->
+        <Border Grid.Row="0" Background="#0F1115" CornerRadius="6" Padding="12" Margin="0,0,0,8">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top"
+                       Text="{Binding [panel.stage.title]}"
+                       FontWeight="SemiBold"
+                       FontSize="14"
+                       Margin="0,0,0,8" />
+            <Border x:Name="ViewportContainer" Background="#000000" CornerRadius="4" />
+          </DockPanel>
+        </Border>
+
+        <Border Grid.Row="1" Background="#21252B" CornerRadius="6" Padding="10">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top"
+                       Text="{Binding [panel.flow_graph.title]}"
+                       FontWeight="SemiBold"
+                       FontSize="13"
+                       Margin="0,0,0,6" />
+            <ListBox ItemsSource="{Binding FlowGraphItems}"
+                     Background="#181A1F"
+                     Foreground="#E5C07B"
+                     BorderThickness="0"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling" />
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <!-- 右侧智能检查器：历史候选池下拉框、在场角色实时状态、16:9 九宫格锚点选择器 -->
       <Border Grid.Column="2" Background="#21252B" CornerRadius="6" Padding="12">
         <StackPanel>
           <TextBlock Text="{Binding [panel.inspector.title]}"
@@ -107,20 +143,21 @@
                      FontSize="14"
                      Margin="0,0,0,12" />
 
+          <TextBlock Text="{Binding [panel.inspector.onstage_characters]}" Foreground="#9DA5B4" Margin="0,0,0,2" />
+          <TextBlock Text="{Binding OnStageCharactersText}" Foreground="#98C379" FontWeight="SemiBold" Margin="0,0,0,10" />
+
           <TextBlock Text="{Binding [inspector.field.speaker]}" Foreground="#9DA5B4" Margin="0,0,0,4" />
-          <TextBox Text="{Binding EditSecondaryText, UpdateSourceTrigger=PropertyChanged}"
-                   IsEnabled="{Binding HasSelectedBlock}"
-                   Background="#181A1F"
-                   Foreground="#E6E9EF"
-                   BorderBrush="#3E4451"
-                   Padding="6,4"
-                   Margin="0,0,0,12" />
+          <ComboBox ItemsSource="{Binding SpeakerSuggestions}"
+                    Text="{Binding EditSecondaryText, UpdateSourceTrigger=PropertyChanged}"
+                    IsEditable="True"
+                    IsEnabled="{Binding HasSelectedBlock}"
+                    Margin="0,0,0,12" />
 
           <TextBlock Text="{Binding [inspector.field.text]}" Foreground="#9DA5B4" Margin="0,0,0,4" />
           <TextBox Text="{Binding EditPrimaryText, UpdateSourceTrigger=PropertyChanged}"
                    IsEnabled="{Binding HasSelectedBlock}"
                    AcceptsReturn="True"
-                   Height="110"
+                   Height="96"
                    TextWrapping="Wrap"
                    Background="#181A1F"
                    Foreground="#E6E9EF"
@@ -134,7 +171,21 @@
                   Background="#61AFEF"
                   Foreground="#181A1F"
                   FontWeight="SemiBold"
-                  Padding="10,6" />
+                  Padding="10,6"
+                  Margin="0,0,0,16" />
+
+          <TextBlock Text="{Binding [panel.inspector.anchor_9grid]}" Foreground="#9DA5B4" Margin="0,0,0,6" />
+          <UniformGrid Rows="3" Columns="3" Height="96" IsEnabled="{Binding HasSelectedBlock}">
+            <Button Content="TL" Tag="top_left" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="TC" Tag="top_center" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="TR" Tag="top_right" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="ML" Tag="middle_left" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="C" Tag="center" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="MR" Tag="middle_right" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="BL" Tag="bottom_left" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="BC" Tag="bottom_center" Click="OnAnchorGridClick" Margin="2" />
+            <Button Content="BR" Tag="bottom_right" Click="OnAnchorGridClick" Margin="2" />
+          </UniformGrid>
         </StackPanel>
       </Border>
     </Grid>

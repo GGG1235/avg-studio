@@ -1,13 +1,26 @@
-//! 项目、章节、剧本片段、指令积木与系统槽位的强类型数据契约。
+//! 项目、章节、剧本片段、28 种指令积木、11 大系统槽位与 Visual UI 的强类型数据契约。
 //!
 //! 设计要点：
 //! 1. 遵循“仅在系统边界解析校验，内部信任强类型”原则：`parse_project_json` 在加载时一次性校验结构完整性。
-//! 2. 严格对齐三端统一领域词汇（`Project`、`Chapter`、`Fragment`、`StoryBlock`、`SystemSlot`、`SaveSlot`）。
-//! 3. 所有积木与系统槽位的界面名称只暴露语义化 i18n 键，绝不硬编码自然语言字符串。
+//! 2. 严格对齐三端统一领域词汇（`Project`、`Chapter`、`Fragment`、`StoryBlock`、`SystemSlot`、`SaveSlot`、`PerformanceSegment`）。
+//! 3. 所有积木、主题与系统槽位的界面名称只暴露语义化 i18n 键，绝不硬编码自然语言字符串。
 
+pub mod blocks;
+pub mod visual_ui;
+
+pub use blocks::{
+    AnchorPoint, AudioChannel, CameraFilterParams, ChoiceOption, CompareOp, CurtainMode,
+    DialogueStyleKind, EasingCurve, ParallaxLayer, ParticlePreset, SpriteMotionPreset, StoryBlock,
+    TimelineKeyframe, TransitionKind, WaitPolicy,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
+pub use visual_ui::{
+    ButtonFiveStates, GradientStop, SemanticInputAction, TextDropShadow, TextFillStyle,
+    TextOuterStroke, TextureFillScope, VisualTextAppearance, VisualUiDocument, VisualUiNode,
+    VisualUiThemeId,
+};
 
 /// 默认场景转场持续时长（毫秒）。
 pub const DEFAULT_TRANSITION_MS: u32 = 500;
@@ -15,7 +28,7 @@ pub const DEFAULT_TRANSITION_MS: u32 = 500;
 /// 入口剧本片段的固定标准名称。
 pub const ENTRY_FRAGMENT_NAME: &str = "main";
 
-/// 强类型章节唯一标识，避免与片段 ID、积木 ID 在内部调用时混用。
+/// 强类型章节唯一标识。
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ChapterId(pub String);
@@ -33,15 +46,12 @@ pub struct BlockId(pub String);
 /// 工程边界解析与结构校验错误；附带 i18n 诊断键供界面按激活语言渲染。
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SchemaError {
-    /// JSON 反序列化失败。
     #[error("invalid project json: {0}")]
     InvalidJson(String),
 
-    /// 工程未包含任何章节。
     #[error("project must contain at least one chapter")]
     EmptyChapters,
 
-    /// 指定章节缺少名为 `main` 的入口片段。
     #[error("chapter '{chapter_name}' is missing entry fragment 'main'")]
     MissingMainFragment { chapter_name: String },
 }
@@ -50,8 +60,7 @@ impl SchemaError {
     /// 返回对应的多语言诊断词条键，便于 UI 层统一翻译。
     pub fn i18n_key(&self) -> &'static str {
         match self {
-            Self::InvalidJson(_) => "diag.project.empty_chapters",
-            Self::EmptyChapters => "diag.project.empty_chapters",
+            Self::InvalidJson(_) | Self::EmptyChapters => "diag.project.empty_chapters",
             Self::MissingMainFragment { .. } => "diag.chapter.missing_main_fragment",
         }
     }
@@ -95,6 +104,21 @@ pub enum SystemSlot {
 }
 
 impl SystemSlot {
+    /// 返回全部 11 个标准系统槽位的固定枚举序列，供默认壳与主题切换器批量生成绑定。
+    pub const ALL: [Self; 11] = [
+        Self::Loading,
+        Self::Title,
+        Self::Toolbar,
+        Self::Save,
+        Self::Load,
+        Self::Settings,
+        Self::History,
+        Self::Gallery,
+        Self::Choice,
+        Self::Input,
+        Self::Message,
+    ];
+
     /// 获取该系统槽位在 `avg-i18n` 中的显示名词条键。
     pub fn title_i18n_key(self) -> &'static str {
         match self {
@@ -109,124 +133,6 @@ impl SystemSlot {
             Self::Choice => "slot.choice.title",
             Self::Input => "slot.input.title",
             Self::Message => "slot.message.title",
-        }
-    }
-}
-
-/// 分支选项中的单个玩家可选项定义。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChoiceOption {
-    pub label: String,
-    pub target_fragment_id: FragmentId,
-    /// 可选的变量布尔条件键；配置后仅当该布尔变量为真时才允许点击。
-    pub required_flag: Option<String>,
-}
-
-/// 变量比较运算符。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CompareOp {
-    Eq,
-    Ne,
-    Gt,
-    Gte,
-    Lt,
-    Lte,
-}
-
-/// 音频通道分类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AudioChannel {
-    Bgm,
-    Se,
-    Voice,
-}
-
-/// M1 阶段核心指令积木定义；后续里程碑在此枚举上做穷尽式扩展，由编译器保证全链路覆盖。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum StoryBlock {
-    /// 角色对话积木。
-    Dialogue {
-        id: BlockId,
-        speaker: String,
-        portrait_id: Option<String>,
-        text: String,
-        voice_uri: Option<String>,
-    },
-    /// 无说话人旁白或全屏独白积木。
-    Narration { id: BlockId, text: String },
-    /// 场景背景切换积木。
-    Scene {
-        id: BlockId,
-        scene_id: String,
-        background_uri: String,
-        transition_ms: u32,
-    },
-    /// 角色立绘上场与坐标变换积木（归一化百分比坐标 `0.0..=100.0`）。
-    CharacterStage {
-        id: BlockId,
-        character_id: String,
-        portrait_uri: String,
-        x_percent: f32,
-        y_percent: f32,
-    },
-    /// 玩家剧情分支选择积木。
-    Branch {
-        id: BlockId,
-        options: Vec<ChoiceOption>,
-    },
-    /// 变量条件判断积木。
-    If {
-        id: BlockId,
-        variable_key: String,
-        op: CompareOp,
-        expected: VariableValue,
-        then_blocks: Vec<StoryBlock>,
-        else_blocks: Vec<StoryBlock>,
-    },
-    /// 变量赋值积木。
-    SetVar {
-        id: BlockId,
-        variable_key: String,
-        value: VariableValue,
-    },
-    /// 多轨音频播放积木。
-    Sound {
-        id: BlockId,
-        channel: AudioChannel,
-        audio_uri: String,
-        loop_playback: bool,
-    },
-}
-
-impl StoryBlock {
-    /// 提取任意积木变体的强类型唯一 ID。
-    pub fn id(&self) -> &BlockId {
-        match self {
-            Self::Dialogue { id, .. }
-            | Self::Narration { id, .. }
-            | Self::Scene { id, .. }
-            | Self::CharacterStage { id, .. }
-            | Self::Branch { id, .. }
-            | Self::If { id, .. }
-            | Self::SetVar { id, .. }
-            | Self::Sound { id, .. } => id,
-        }
-    }
-
-    /// 返回该积木类型对应的多语言标题词条键。
-    pub fn title_i18n_key(&self) -> &'static str {
-        match self {
-            Self::Dialogue { .. } => "block.dialogue.title",
-            Self::Narration { .. } => "block.narration.title",
-            Self::Scene { .. } => "block.scene.title",
-            Self::CharacterStage { .. } => "block.character_stage.title",
-            Self::Branch { .. } => "block.branch.title",
-            Self::If { .. } => "block.if.title",
-            Self::SetVar { .. } => "block.set_var.title",
-            Self::Sound { .. } => "block.sound.title",
         }
     }
 }
@@ -263,6 +169,14 @@ pub struct Resolution {
     pub height: u32,
 }
 
+/// 子片段调用栈帧（支持在 `CallFragment` 子片段内部存档后精确返回父片段断点）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FragmentCallFrame {
+    pub return_chapter_index: usize,
+    pub return_fragment_id: FragmentId,
+    pub return_block_index: usize,
+}
+
 /// 存档槽位持久化元数据。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaveSlot {
@@ -271,16 +185,20 @@ pub struct SaveSlot {
     pub chapter_id: ChapterId,
     pub fragment_id: FragmentId,
     pub block_index: usize,
+    #[serde(default)]
+    pub call_stack: Vec<FragmentCallFrame>,
     pub summary_text: String,
     pub variables: BTreeMap<String, VariableValue>,
 }
 
-/// 时间轴演出段元数据定义（播放期间锁定常规推进并在菜单/切后台时整段同步暂停）。
+/// 时间轴演出段运行时快照信息。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PerformanceSegment {
     pub id: BlockId,
-    pub name: Option<String>,
+    pub name: String,
+    pub elapsed_ms: u32,
     pub duration_ms: u32,
+    pub paused: bool,
 }
 
 /// AVG 工程顶层聚合根。
@@ -289,13 +207,17 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub resolution: Resolution,
+    #[serde(default)]
+    pub active_theme: VisualUiThemeId,
     pub initial_variables: BTreeMap<String, VariableValue>,
     pub system_bindings: BTreeMap<SystemSlot, String>,
+    #[serde(default)]
+    pub action_bindings: BTreeMap<SemanticInputAction, Vec<String>>,
     pub chapters: Vec<Chapter>,
 }
 
 impl Project {
-    /// 创建一个最小合法空白工程（用于“新建项目”命令与测试基准）。
+    /// 创建一个绑定全部 11 个默认系统槽位与默认输入按键的最小合法空白工程。
     pub fn blank(project_id: impl Into<String>, project_name: impl Into<String>) -> Self {
         let entry_fragment = Fragment {
             id: FragmentId("frag-main".to_owned()),
@@ -305,6 +227,10 @@ impl Project {
                     id: BlockId("blk-scene-opening".to_owned()),
                     scene_id: "opening".to_owned(),
                     background_uri: "backgrounds/opening.webp".to_owned(),
+                    parallax_layers: Vec::new(),
+                    mouse_parallax_amplitude: 0.0,
+                    auto_add_to_gallery: false,
+                    transition: TransitionKind::Dissolve,
                     transition_ms: DEFAULT_TRANSITION_MS,
                 },
                 StoryBlock::Narration {
@@ -320,6 +246,31 @@ impl Project {
             fragments: vec![entry_fragment],
         };
 
+        let mut system_bindings = BTreeMap::new();
+        for slot in SystemSlot::ALL {
+            system_bindings.insert(
+                slot,
+                format!("builtin-default-shell/{:?}", slot).to_lowercase(),
+            );
+        }
+
+        let mut action_bindings = BTreeMap::new();
+        action_bindings.insert(
+            SemanticInputAction::Advance,
+            vec![
+                "mousedown".to_owned(),
+                "Space".to_owned(),
+                "Enter".to_owned(),
+            ],
+        );
+        action_bindings.insert(SemanticInputAction::Skip, vec!["Control".to_owned()]);
+        action_bindings.insert(SemanticInputAction::AutoToggle, vec!["a".to_owned()]);
+        action_bindings.insert(
+            SemanticInputAction::HideDialogue,
+            vec!["contextmenu".to_owned(), "Delete".to_owned()],
+        );
+        action_bindings.insert(SemanticInputAction::ReplayVoice, vec!["r".to_owned()]);
+
         Self {
             id: project_id.into(),
             name: project_name.into(),
@@ -327,8 +278,10 @@ impl Project {
                 width: 1920,
                 height: 1080,
             },
+            active_theme: VisualUiThemeId::ModernMinimal,
             initial_variables: BTreeMap::new(),
-            system_bindings: BTreeMap::new(),
+            system_bindings,
+            action_bindings,
             chapters: vec![first_chapter],
         }
     }
@@ -359,8 +312,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blank_project_roundtrips_and_passes_boundary_validation() {
+    fn blank_project_binds_all_eleven_slots_and_roundtrips() {
         let project = Project::blank("proj-demo", "Demo");
+        assert_eq!(project.system_bindings.len(), 11);
+        assert!(CameraFilterParams::default().is_identity());
+
         let serialized = serde_json::to_string_pretty(&project).expect("序列化必须成功");
         let parsed = parse_project_json(&serialized).expect("边界校验必须通过");
         assert_eq!(parsed, project);

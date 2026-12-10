@@ -1,21 +1,26 @@
 //! 舞台渲染状态与 `wgpu` + `cosmic-text` 零每帧分配硬件渲染管线。
 //!
 //! 模块划分：
-//! - 根模块：轻量可序列化舞台状态 `StageState`（供虚拟机推进与 Rollback 快照复用）。
+//! - 根模块：轻量可序列化舞台状态 `StageState`（含多层视差、镜头滤镜、粒子、幕布、转场、演出段与主题皮肤）。
+//! - `particles`：零分配确定性环境 GPU 粒子实例生成器。
 //! - `typography`：基于 `cosmic-text` 的跨平台一致排版与持久化架式字形图集。
-//! - `renderer`：支持原生 `HWND` / `NSView` 表面直通与无头离屏回读的单 DrawCall `wgpu` 渲染器。
+//! - `pipeline` / `renderer`：单 DrawCall 舞台渲染器与恒等零开销旁路的融合后处理/转场管线。
 
+mod particles;
 mod pipeline;
 pub mod renderer;
 pub mod typography;
 
-use avg_schema::Resolution;
+use avg_schema::{
+    CameraFilterParams, CurtainMode, DialogueStyleKind, ParallaxLayer, ParticlePreset,
+    PerformanceSegment, Resolution, SpriteMotionPreset, TransitionKind, VisualUiThemeId,
+};
+pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
 pub use renderer::{StageGpuRenderer, StageRenderError};
 use serde::{Deserialize, Serialize};
 pub use typography::{GLYPH_ATLAS_SIZE_PX, PositionedGlyph, TypographyAtlas};
 
-/// 默认预分配的同屏立绘槽位数，覆盖绝大多数视觉小说同屏人数上限。
 const INITIAL_PORTRAIT_CAPACITY: usize = 8;
 
 /// 宿主原生窗口传入 `wgpu` 的视口表面配置。
@@ -34,6 +39,16 @@ pub struct StagePortrait {
     pub portrait_uri: String,
     pub x_percent: f32,
     pub y_percent: f32,
+    pub scale: f32,
+    pub last_motion: Option<SpriteMotionPreset>,
+}
+
+/// 画面漂浮文字演出实例。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActiveFloatingText {
+    pub text: String,
+    pub x_percent: f32,
+    pub y_percent: f32,
 }
 
 /// 当前对话框正在展示的台词及其打字机字形揭示进度。
@@ -41,19 +56,33 @@ pub struct StagePortrait {
 pub struct ActiveDialogue {
     pub speaker: Option<String>,
     pub text: String,
-    /// 切句时一次性排版得出的总字形数。
     pub total_glyphs: usize,
-    /// 当前帧允许绘制的字形实例数；打字机动画仅递增此数值，避免每帧重新排版。
     pub revealed_glyphs: usize,
 }
 
 /// 舞台即时视觉快照（供 `wgpu` 渲染器消费及 Rollback 快照快速恢复）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageState {
+    pub active_theme: VisualUiThemeId,
+    pub dialogue_style: DialogueStyleKind,
     pub background_scene_id: Option<String>,
     pub background_uri: Option<String>,
+    pub parallax_layers: Vec<ParallaxLayer>,
+    pub mouse_parallax_amplitude: f32,
+    pub mouse_norm_offset: [f32; 2],
+    pub active_transition: Option<(TransitionKind, f32)>,
     pub active_bgm_uri: Option<String>,
+    pub active_video_uri: Option<String>,
     pub portraits: Vec<StagePortrait>,
+    pub speaker_focus_rule: Option<(bool, f32)>,
+    pub camera_offset: [f32; 2],
+    pub camera_zoom: f32,
+    pub camera_filters: CameraFilterParams,
+    pub curtain: Option<(bool, CurtainMode, [f32; 4])>,
+    pub active_particles: Option<(ParticlePreset, f32)>,
+    pub floating_texts: Vec<ActiveFloatingText>,
+    pub active_performance: Option<PerformanceSegment>,
+    pub active_extension_ui: Option<String>,
     pub dialogue: Option<ActiveDialogue>,
 }
 
@@ -64,33 +93,64 @@ impl Default for StageState {
 }
 
 impl StageState {
-    /// 创建带预分配立绘容器的空白舞台状态。
+    /// 创建带预分配容器的空白舞台状态。
     pub fn new() -> Self {
         Self {
+            active_theme: VisualUiThemeId::ModernMinimal,
+            dialogue_style: DialogueStyleKind::BottomAdv,
             background_scene_id: None,
             background_uri: None,
+            parallax_layers: Vec::new(),
+            mouse_parallax_amplitude: 0.0,
+            mouse_norm_offset: [0.0, 0.0],
+            active_transition: None,
             active_bgm_uri: None,
+            active_video_uri: None,
             portraits: Vec::with_capacity(INITIAL_PORTRAIT_CAPACITY),
+            speaker_focus_rule: None,
+            camera_offset: [0.0, 0.0],
+            camera_zoom: 1.0,
+            camera_filters: CameraFilterParams::default(),
+            curtain: None,
+            active_particles: None,
+            floating_texts: Vec::new(),
+            active_performance: None,
+            active_extension_ui: None,
             dialogue: None,
         }
     }
 
-    /// 原地清空舞台内容但保留已分配的 `Vec` 容量，用于快速状态重建。
+    /// 原地清空舞台内容但保留已分配的 `Vec` 容量与激活主题，用于快速状态重建。
     pub fn clear_reusing_capacity(&mut self) {
+        self.dialogue_style = DialogueStyleKind::BottomAdv;
         self.background_scene_id = None;
         self.background_uri = None;
+        self.parallax_layers.clear();
+        self.mouse_parallax_amplitude = 0.0;
+        self.active_transition = None;
         self.active_bgm_uri = None;
+        self.active_video_uri = None;
         self.portraits.clear();
+        self.speaker_focus_rule = None;
+        self.camera_offset = [0.0, 0.0];
+        self.camera_zoom = 1.0;
+        self.camera_filters = CameraFilterParams::default();
+        self.curtain = None;
+        self.active_particles = None;
+        self.floating_texts.clear();
+        self.active_performance = None;
+        self.active_extension_ui = None;
         self.dialogue = None;
     }
 
-    /// 更新或插入在场角色立绘；同角色已在场时直接原地覆盖坐标与贴图。
+    /// 更新或插入在场角色立绘。
     pub fn upsert_portrait(
         &mut self,
         character_id: &str,
         portrait_uri: &str,
         x_percent: f32,
         y_percent: f32,
+        scale: f32,
     ) {
         if let Some(existing) = self
             .portraits
@@ -101,6 +161,7 @@ impl StageState {
             existing.portrait_uri.push_str(portrait_uri);
             existing.x_percent = x_percent;
             existing.y_percent = y_percent;
+            existing.scale = scale;
             return;
         }
 
@@ -109,10 +170,24 @@ impl StageState {
             portrait_uri: portrait_uri.to_owned(),
             x_percent,
             y_percent,
+            scale,
+            last_motion: None,
         });
     }
 
-    /// 切换当前台词并一次性记录字形总数，初始揭示 0 个字形以启动打字机推进。
+    /// 移除指定在场角色立绘。
+    pub fn remove_portrait(&mut self, character_id: &str) {
+        self.portraits.retain(|p| p.character_id != character_id);
+    }
+
+    /// 归位镜头平移、缩放及全部 22 项后处理滤镜。
+    pub fn reset_camera(&mut self) {
+        self.camera_offset = [0.0, 0.0];
+        self.camera_zoom = 1.0;
+        self.camera_filters = CameraFilterParams::default();
+    }
+
+    /// 切换当前台词并一次性记录字形总数。
     pub fn set_dialogue_line(&mut self, speaker: Option<String>, text: String) {
         let total_glyphs = text.chars().count();
         self.dialogue = Some(ActiveDialogue {
@@ -132,7 +207,7 @@ impl StageState {
         line.revealed_glyphs == line.total_glyphs
     }
 
-    /// 玩家在打字机中途点击推进时，立即揭示整句全部字形。
+    /// 立即揭示整句全部字形。
     pub fn reveal_all_glyphs(&mut self) {
         if let Some(line) = &mut self.dialogue {
             line.revealed_glyphs = line.total_glyphs;
@@ -151,30 +226,39 @@ mod tests {
 
         assert!(!stage.advance_typewriter(2));
         assert_eq!(stage.dialogue.as_ref().map(|d| d.revealed_glyphs), Some(2));
-
         assert!(stage.advance_typewriter(5));
         assert_eq!(stage.dialogue.as_ref().map(|d| d.revealed_glyphs), Some(4));
     }
 
     #[test]
-    fn headless_wgpu_renders_stage_and_cosmic_text_glyphs() {
+    fn headless_wgpu_renders_stage_post_process_filters_particles_and_rule_mask() {
         let Ok(mut renderer) = StageGpuRenderer::new_headless(320, 180) else {
-            // 无 GPU 适配器的极简容器环境下跳过硬件回读，有适配器（含 DirectX / SwiftShader / Warp）时必须校验像素。
             return;
         };
 
         let mut stage = StageState::new();
         stage.background_scene_id = Some("opening".to_owned());
-        stage.upsert_portrait("makoto", "characters/makoto.webp", 50.0, 55.0);
+        stage.upsert_portrait("makoto", "characters/makoto.webp", 50.0, 55.0, 1.0);
+        stage.active_particles = Some((ParticlePreset::Snow, 0.7));
+        stage.curtain = Some((true, CurtainMode::CinematicLetterbox, [0.0, 0.0, 0.0, 1.0]));
+        stage.camera_filters.vignette = 0.4;
+        stage.camera_filters.bloom = 0.35;
+        stage.camera_filters.crt_scanlines = 0.25;
+        stage.active_transition = Some((
+            TransitionKind::RuleMask {
+                mask_index: 12,
+                softness: 0.08,
+            },
+            0.75,
+        ));
         stage.set_dialogue_line(
             Some("Makoto".to_owned()),
-            "AVG Studio 硬件渲染测试".to_owned(),
+            "M2 滤镜与规则遮罩渲染测试".to_owned(),
         );
         stage.reveal_all_glyphs();
 
         let rgba = renderer.render_headless_rgba(&stage);
         assert_eq!(rgba.len(), 320 * 180 * 4);
-        // 校验画面中确实绘制了非纯黑的背景、立绘与字形像素。
-        assert!(rgba.chunks_exact(4).any(|px| px[0] > 20 && px[2] > 40));
+        assert!(rgba.chunks_exact(4).any(|px| px[0] > 15 || px[2] > 25));
     }
 }

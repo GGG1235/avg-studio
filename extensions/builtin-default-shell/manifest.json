@@ -1,0 +1,24 @@
+{
+  "id": "avg.builtin.default-shell",
+  "version": "1.0.0",
+  "builtin": true,
+  "themes": [
+    "modern-minimal",
+    "campus-notes",
+    "comic-ink",
+    "classical-folio"
+  ],
+  "implementsSlots": [
+    "internal.system.loading",
+    "internal.system.title",
+    "internal.system.toolbar",
+    "internal.system.save",
+    "internal.system.load",
+    "internal.system.settings",
+    "internal.system.history",
+    "internal.system.gallery",
+    "internal.system.choice",
+    "internal.system.input",
+    "internal.system.message"
+  ]
+}

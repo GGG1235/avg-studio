@@ -1,11 +1,12 @@
 using System.Windows;
+using System.Windows.Controls;
 using AvgStudio.Win.State;
 using Microsoft.Win32;
 
 namespace AvgStudio.Win.Views;
 
 /// <summary>
-/// Windows 主工作台窗口：装配原生 `StageViewportHost` 并路由菜单及检查器事件至 `StudioViewStore`。
+/// Windows 主工作台窗口：装配原生 `StageViewportHost` 并路由菜单、主题、九宫格锚点及检查器事件至 `StudioViewStore`。
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -67,9 +68,17 @@ public sealed partial class MainWindow : Window
 
     private void OnInsertNarrationClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("narration");
 
+    private void OnInsertFloatingTextClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("floatingText");
+
     private void OnInsertSceneClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("scene");
 
     private void OnInsertCharacterClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("characterStage");
+
+    private void OnInsertCameraClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("camera");
+
+    private void OnInsertCurtainClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("curtain");
+
+    private void OnInsertParticleClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("particle");
 
     private void OnInsertBranchClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("branch");
 
@@ -79,7 +88,27 @@ public sealed partial class MainWindow : Window
 
     private void OnInsertSoundClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("sound");
 
+    private void OnInsertCallFragmentClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("callFragment");
+
+    private void OnInsertPerformanceClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("performanceSegment");
+
     private void OnRemoveSelectedClick(object sender, RoutedEventArgs e) => _store.RemoveSelectedBlock();
+
+    private void OnThemeModernClick(object sender, RoutedEventArgs e) => _store.SwitchTheme("modern-minimal");
+
+    private void OnThemeCampusClick(object sender, RoutedEventArgs e) => _store.SwitchTheme("campus-notes");
+
+    private void OnThemeComicClick(object sender, RoutedEventArgs e) => _store.SwitchTheme("comic-ink");
+
+    private void OnThemeClassicalClick(object sender, RoutedEventArgs e) => _store.SwitchTheme("classical-folio");
+
+    private void OnAnchorGridClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string anchorCode })
+        {
+            _store.ApplyAnchor(anchorCode);
+        }
+    }
 
     private void OnApplyInspectorClick(object sender, RoutedEventArgs e) => _store.ApplyInspectorChanges();
 

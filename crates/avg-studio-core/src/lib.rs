@@ -1,20 +1,29 @@
 //! 编辑器无头内核（Headless Studio Core）。
 //!
-//! 设计要点：
-//! 1. 单向指令流（CQRS）：Windows (C#) 与 macOS (Swift) 原生壳仅发送 `EditorCommand`，绝不自行维护工程副本或撤销栈。
-//! 2. 增量同步协议（Delta-Only）：编辑指令完成后只返回带修订版本号的局部 `StudioDelta` 补丁。
-//! 3. 模块按职责拆分为 `commands`（契约模型）、`export`（`.avgpak` 独立出包流水线）与状态机主模块。
+//! 模块划分：
+//! - `commands`：CQRS 编辑指令与增量状态契约。
+//! - `default_shell`：11 大系统 UI 槽位 × 4 套官方主题皮肤声明式生成器。
+//! - `flow_graph`：BFS 拓扑分层流程图排版与孤立片段/断链静态诊断器。
+//! - `inspector`：全局历史输入候选池、实时在场角色推导与 16:9 九宫格锚点表。
+//! - `export`：`.avgpak` 加密容器出包流水线。
 
 pub mod commands;
+pub mod default_shell;
 mod export;
+pub mod flow_graph;
+pub mod inspector;
 
 use avg_i18n::I18nCatalog;
 use avg_schema::{
-    BlockId, ChapterId, FragmentId, Project, SaveSlot, StoryBlock, parse_project_json,
+    AnchorPoint, BlockId, ChapterId, FragmentId, Project, SaveSlot, StoryBlock, VisualUiThemeId,
+    parse_project_json,
 };
 use avg_stage::StageState;
 use avg_vm::StoryVm;
 pub use commands::{EditorCommand, StudioDelta, StudioDeltaKind, StudioError, StudioSnapshot};
+use default_shell::build_default_shell_documents;
+use flow_graph::{ChapterFlowGraph, analyze_chapter_flow};
+use inspector::compute_inspector_assist;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,6 +55,9 @@ enum UndoAction {
         block_id: BlockId,
         previous_text: String,
         new_text: String,
+    },
+    SetTheme {
+        previous_theme: VisualUiThemeId,
     },
 }
 
@@ -88,20 +100,24 @@ impl StudioCore {
         }
     }
 
-    /// 访问共享多语言词典。
     pub fn i18n(&self) -> &I18nCatalog {
         &self.i18n
     }
 
-    /// 获取供 `wgpu` 硬件视口直接绘制的当前舞台状态只读引用。
     pub fn active_stage(&self) -> &StageState {
         self.preview_vm
             .as_ref()
             .map_or(&self.fallback_stage, StoryVm::stage)
     }
 
-    /// 生成初次窗口挂载所需的完整工作区快照。
+    /// 生成工作区完整快照（包含自动布局叙事流程图、静态诊断报告、候选池及 11 槽位主题 UI 文档）。
     pub fn snapshot(&self) -> StudioSnapshot {
+        let first_chapter = &self.project.chapters[0];
+        let flow_graph: ChapterFlowGraph = analyze_chapter_flow(first_chapter, &self.i18n);
+        let entry_frag = first_chapter.entry_fragment();
+        let inspector_assist = compute_inspector_assist(&self.project, entry_frag, None);
+        let slot_documents = build_default_shell_documents(self.project.active_theme);
+
         StudioSnapshot {
             revision: self.revision,
             active_locale: self.i18n.current_locale().to_owned(),
@@ -109,6 +125,9 @@ impl StudioCore {
             redo_count: self.redo_stack.len(),
             project: self.project.clone(),
             preview_stage: Some(self.active_stage().clone()),
+            flow_graph,
+            inspector_assist,
+            slot_documents,
         }
     }
 
@@ -178,6 +197,15 @@ impl StudioCore {
                 self.i18n.set_locale(&locale)?;
                 self.revision += 1;
                 StudioDeltaKind::LocaleChanged { locale }
+            }
+            EditorCommand::SetProjectTheme { theme } => {
+                let previous_theme = self.project.active_theme;
+                self.apply_theme(theme);
+                self.undo_stack
+                    .push(UndoAction::SetTheme { previous_theme });
+                self.redo_stack.clear();
+                self.revision += 1;
+                StudioDeltaKind::ThemeChanged { theme }
             }
             EditorCommand::InsertBlock {
                 chapter_id,
@@ -261,10 +289,31 @@ impl StudioCore {
                 self.revision += 1;
                 StudioDeltaKind::BlockTextUpdated { block_id, new_text }
             }
+            EditorCommand::ApplyAnchorPreset {
+                chapter_id,
+                fragment_id,
+                block_id,
+                anchor,
+            } => {
+                let (previous_block, updated_block) =
+                    self.apply_anchor_to_block(&chapter_id, &fragment_id, &block_id, anchor)?;
+                self.undo_stack.push(UndoAction::ReplaceBlock {
+                    chapter_id: chapter_id.clone(),
+                    fragment_id: fragment_id.clone(),
+                    previous_block,
+                });
+                self.redo_stack.clear();
+                self.revision += 1;
+                StudioDeltaKind::BlockReplaced {
+                    chapter_id,
+                    fragment_id,
+                    block: updated_block,
+                }
+            }
             EditorCommand::StartPreviewFromStart => {
                 let mut vm = StoryVm::new(Arc::new(self.project.clone()));
                 let outcome = vm.step();
-                let stage = vm.stage().clone();
+                let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
                 self.preview_vm = Some(vm);
                 self.revision += 1;
@@ -277,7 +326,7 @@ impl StudioCore {
             EditorCommand::StartPreviewAtBlock { block_id } => {
                 let mut vm = StoryVm::new(Arc::new(self.project.clone()));
                 let outcome = vm.fast_forward_to_block(&block_id)?;
-                let stage = vm.stage().clone();
+                let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
                 self.preview_vm = Some(vm);
                 self.revision += 1;
@@ -292,7 +341,7 @@ impl StudioCore {
                     .preview_vm
                     .get_or_insert_with(|| StoryVm::new(Arc::new(self.project.clone())));
                 let outcome = vm.step();
-                let stage = vm.stage().clone();
+                let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
                 self.revision += 1;
                 StudioDeltaKind::PreviewUpdated {
@@ -306,7 +355,7 @@ impl StudioCore {
                     .preview_vm
                     .get_or_insert_with(|| StoryVm::new(Arc::new(self.project.clone())));
                 let outcome = vm.choose_branch(option_index)?;
-                let stage = vm.stage().clone();
+                let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
                 self.revision += 1;
                 StudioDeltaKind::PreviewUpdated {
@@ -315,12 +364,40 @@ impl StudioCore {
                     rollback_depth,
                 }
             }
+            EditorCommand::TickPreviewTimeline { delta_ms } => {
+                let Some(vm) = &mut self.preview_vm else {
+                    return Ok(self.wrap_delta(StudioDeltaKind::NoOp));
+                };
+                let _ = vm.tick_performance(delta_ms);
+                let stage = Box::new(vm.stage().clone());
+                let rollback_depth = vm.rollback_len();
+                self.revision += 1;
+                StudioDeltaKind::PreviewUpdated {
+                    stage,
+                    outcome: None,
+                    rollback_depth,
+                }
+            }
+            EditorCommand::SetPreviewPaused { paused } => {
+                let Some(vm) = &mut self.preview_vm else {
+                    return Ok(self.wrap_delta(StudioDeltaKind::NoOp));
+                };
+                vm.set_performance_paused(paused);
+                let stage = Box::new(vm.stage().clone());
+                let rollback_depth = vm.rollback_len();
+                self.revision += 1;
+                StudioDeltaKind::PreviewUpdated {
+                    stage,
+                    outcome: None,
+                    rollback_depth,
+                }
+            }
             EditorCommand::RollbackPreview { steps } => {
                 let Some(vm) = &mut self.preview_vm else {
                     return Ok(self.wrap_delta(StudioDeltaKind::NoOp));
                 };
                 let _ = vm.rollback_steps(steps);
-                let stage = vm.stage().clone();
+                let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
                 self.revision += 1;
                 StudioDeltaKind::PreviewUpdated {
@@ -351,7 +428,7 @@ impl StudioCore {
                     .preview_vm
                     .get_or_insert_with(|| StoryVm::new(Arc::new(self.project.clone())));
                 let outcome = vm.restore_save_slot(&slot)?;
-                let stage = vm.stage().clone();
+                let stage = Box::new(vm.stage().clone());
                 let rollback_depth = vm.rollback_len();
                 self.revision += 1;
                 StudioDeltaKind::PreviewUpdated {
@@ -383,9 +460,18 @@ impl StudioCore {
         Ok(self.wrap_delta(payload))
     }
 
+    fn apply_theme(&mut self, theme: VisualUiThemeId) {
+        self.project.active_theme = theme;
+        self.fallback_stage.active_theme = theme;
+        if let Some(vm) = &mut self.preview_vm {
+            vm.stage_mut().active_theme = theme;
+        }
+    }
+
     fn reset_with_project(&mut self, project: Project, root_dir: Option<PathBuf>) {
         let mut vm = StoryVm::new(Arc::new(project.clone()));
         let _ = vm.step();
+        self.fallback_stage.active_theme = project.active_theme;
         self.project = project;
         self.project_root_dir = root_dir;
         self.undo_stack.clear();
@@ -504,6 +590,18 @@ impl StudioCore {
                     },
                 ))
             }
+            UndoAction::SetTheme { previous_theme } => {
+                let current_theme = self.project.active_theme;
+                self.apply_theme(previous_theme);
+                Ok((
+                    UndoAction::SetTheme {
+                        previous_theme: current_theme,
+                    },
+                    StudioDeltaKind::ThemeChanged {
+                        theme: previous_theme,
+                    },
+                ))
+            }
         }
     }
 
@@ -580,6 +678,77 @@ impl StudioCore {
         Ok(std::mem::replace(slot, replacement))
     }
 
+    fn apply_anchor_to_block(
+        &mut self,
+        chapter_id: &ChapterId,
+        fragment_id: &FragmentId,
+        block_id: &BlockId,
+        new_anchor: AnchorPoint,
+    ) -> Result<(StoryBlock, StoryBlock), StudioError> {
+        let fragment = self.find_fragment_mut(chapter_id, fragment_id)?;
+        let slot = fragment
+            .blocks
+            .iter_mut()
+            .find(|b| b.id() == block_id)
+            .ok_or_else(|| StudioError::BlockNotFound {
+                block_id: block_id.0.clone(),
+            })?;
+
+        let prev = slot.clone();
+        let (px, py) = new_anchor.preset_percent();
+        match slot {
+            StoryBlock::CharacterStage {
+                anchor,
+                x_percent,
+                y_percent,
+                ..
+            } => {
+                *anchor = new_anchor;
+                *x_percent = px;
+                *y_percent = py;
+            }
+            StoryBlock::FloatingText {
+                x_percent,
+                y_percent,
+                ..
+            } => {
+                *x_percent = px;
+                *y_percent = py;
+            }
+            StoryBlock::Dialogue { .. }
+            | StoryBlock::Narration { .. }
+            | StoryBlock::SwitchDialogueStyle { .. }
+            | StoryBlock::Comment { .. }
+            | StoryBlock::Scene { .. }
+            | StoryBlock::DestroyScene { .. }
+            | StoryBlock::RemoveCharacter { .. }
+            | StoryBlock::AnimateSprite { .. }
+            | StoryBlock::PortraitStyleRule { .. }
+            | StoryBlock::Camera { .. }
+            | StoryBlock::ResetCamera { .. }
+            | StoryBlock::Curtain { .. }
+            | StoryBlock::Particle { .. }
+            | StoryBlock::Sound { .. }
+            | StoryBlock::StopSound { .. }
+            | StoryBlock::Video { .. }
+            | StoryBlock::StopVideo { .. }
+            | StoryBlock::Branch { .. }
+            | StoryBlock::If { .. }
+            | StoryBlock::SetVar { .. }
+            | StoryBlock::Wait { .. }
+            | StoryBlock::CallFragment { .. }
+            | StoryBlock::ReturnToEntry { .. }
+            | StoryBlock::PerformanceSegment { .. }
+            | StoryBlock::ShowExtensionUi { .. }
+            | StoryBlock::CallExtensionFunction { .. } => {
+                return Err(StudioError::BlockNotFound {
+                    block_id: block_id.0.clone(),
+                });
+            }
+        }
+        Ok((prev, slot.clone()))
+    }
+
     fn apply_update_block_text(
         &mut self,
         chapter_id: &ChapterId,
@@ -597,15 +766,36 @@ impl StudioCore {
             })?;
 
         match block {
-            StoryBlock::Dialogue { text, .. } | StoryBlock::Narration { text, .. } => {
+            StoryBlock::Dialogue { text, .. }
+            | StoryBlock::Narration { text, .. }
+            | StoryBlock::FloatingText { text, .. } => {
                 Ok(std::mem::replace(text, replacement.to_owned()))
             }
-            StoryBlock::Scene { .. }
+            StoryBlock::Comment { note, .. } => Ok(std::mem::replace(note, replacement.to_owned())),
+            StoryBlock::SwitchDialogueStyle { .. }
+            | StoryBlock::Scene { .. }
+            | StoryBlock::DestroyScene { .. }
             | StoryBlock::CharacterStage { .. }
+            | StoryBlock::RemoveCharacter { .. }
+            | StoryBlock::AnimateSprite { .. }
+            | StoryBlock::PortraitStyleRule { .. }
+            | StoryBlock::Camera { .. }
+            | StoryBlock::ResetCamera { .. }
+            | StoryBlock::Curtain { .. }
+            | StoryBlock::Particle { .. }
+            | StoryBlock::Sound { .. }
+            | StoryBlock::StopSound { .. }
+            | StoryBlock::Video { .. }
+            | StoryBlock::StopVideo { .. }
             | StoryBlock::Branch { .. }
             | StoryBlock::If { .. }
             | StoryBlock::SetVar { .. }
-            | StoryBlock::Sound { .. } => Err(StudioError::BlockNotFound {
+            | StoryBlock::Wait { .. }
+            | StoryBlock::CallFragment { .. }
+            | StoryBlock::ReturnToEntry { .. }
+            | StoryBlock::PerformanceSegment { .. }
+            | StoryBlock::ShowExtensionUi { .. }
+            | StoryBlock::CallExtensionFunction { .. } => Err(StudioError::BlockNotFound {
                 block_id: block_id.0.clone(),
             }),
         }
@@ -615,76 +805,61 @@ impl StudioCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use avg_schema::Fragment;
     use avg_vfs::{AvgpakArchive, standalone_release_master_key};
 
     #[test]
-    fn cqrs_insert_replace_undo_save_and_export_avgpak_end_to_end() {
+    fn m2_flow_graph_diagnostics_theme_slots_and_export_work_end_to_end() {
         let mut core = StudioCore::new();
         let ch_id = ChapterId("ch-01".to_owned());
         let frag_id = FragmentId("frag-main".to_owned());
-        let blk_id = BlockId("blk-dlg-1".to_owned());
 
-        let inserted = core
+        // 插入引用断链片段的调用与孤立片段，验证静态诊断与双语本地化输出。
+        let _ = core
             .dispatch(EditorCommand::InsertBlock {
                 chapter_id: ch_id.clone(),
-                fragment_id: frag_id.clone(),
-                index: 2,
-                block: StoryBlock::Dialogue {
-                    id: blk_id.clone(),
-                    speaker: "Yiye".to_owned(),
-                    portrait_id: None,
-                    text: "初始台词".to_owned(),
-                    voice_uri: None,
-                },
-            })
-            .expect("插入积木必须成功");
-        assert_eq!(inserted.undo_count, 1);
-
-        let replaced = core
-            .dispatch(EditorCommand::ReplaceBlock {
-                chapter_id: ch_id,
                 fragment_id: frag_id,
-                block: StoryBlock::Dialogue {
-                    id: blk_id.clone(),
-                    speaker: "Makoto".to_owned(),
-                    portrait_id: Some("smile".to_owned()),
-                    text: "整块替换后的台词".to_owned(),
-                    voice_uri: None,
+                index: 2,
+                block: StoryBlock::CallFragment {
+                    id: BlockId("blk-broken-call".to_owned()),
+                    target_fragment_id: FragmentId("frag-non-existent".to_owned()),
                 },
             })
-            .expect("整块替换必须成功");
-        assert!(matches!(
-            replaced.payload,
-            StudioDeltaKind::BlockReplaced { .. }
-        ));
+            .unwrap();
+        core.project.chapters[0].fragments.push(Fragment {
+            id: FragmentId("frag-orphan".to_owned()),
+            name: "HiddenEnding".to_owned(),
+            blocks: Vec::new(),
+        });
 
         let _ = core
-            .dispatch(EditorCommand::Undo)
-            .expect("撤销替换必须成功");
-        let _ = core
-            .dispatch(EditorCommand::Redo)
-            .expect("重做替换必须成功");
+            .dispatch(EditorCommand::SetProjectTheme {
+                theme: VisualUiThemeId::CampusNotes,
+            })
+            .unwrap();
 
-        // 测试导出独立加密 `.avgpak` 游戏包并直接用播放器密钥流式解包校验 `project.json`。
-        let out_dir = std::env::temp_dir().join("avg_studio_export_e2e");
+        let snap = core.snapshot();
+        assert_eq!(snap.slot_documents.len(), 11);
+        assert_eq!(snap.project.active_theme, VisualUiThemeId::CampusNotes);
+        assert!(snap.flow_graph.nodes.iter().any(|n| n.is_orphan));
+        assert!(snap.flow_graph.edges.iter().any(|e| e.is_broken));
+        assert!(snap.flow_graph.diagnostics.len() >= 2);
+
+        let out_dir = std::env::temp_dir().join("avg_studio_m2_export_e2e");
         let export_delta = core
             .dispatch(EditorCommand::ExportStandalonePackage {
                 output_dir: out_dir.to_string_lossy().into_owned(),
             })
-            .expect("导出加密游戏包必须成功");
-
+            .unwrap();
         let StudioDeltaKind::PackageExported { pak_path, .. } = export_delta.payload else {
-            panic!("预期返回 PackageExported 增量事件");
+            panic!("预期返回 PackageExported");
         };
 
-        let archive = AvgpakArchive::open(Path::new(&pak_path), &standalone_release_master_key())
-            .expect("导出包必须可被播放器主密钥验证打开");
-        let raw_proj = archive
-            .read_file("project.json")
-            .expect("必须包含 project.json");
-        let parsed =
-            parse_project_json(std::str::from_utf8(&raw_proj).unwrap()).expect("导出剧本必须合法");
-        assert_eq!(parsed.chapters[0].fragments[0].blocks.len(), 3);
+        let archive =
+            AvgpakArchive::open(Path::new(&pak_path), &standalone_release_master_key()).unwrap();
+        assert!(archive.contains("project.json"));
+        assert!(archive.contains("ui/slots/title.json"));
+        assert!(archive.contains("ui/slots/history.json"));
 
         let _ = fs::remove_dir_all(&out_dir);
     }

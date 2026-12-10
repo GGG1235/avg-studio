@@ -1,35 +1,36 @@
-//! 确定性剧本虚拟机（Story VM）与写时复制（COW）Rollback 快照引擎。
+//! 确定性剧本虚拟机（Story VM）、子片段调用栈、时间轴演出段与写时复制（COW）Rollback 引擎。
 //!
 //! 设计要点：
-//! 1. 变量表采用 `Arc<BTreeMap<String, VariableValue>>` 结构共享：对话、旁白、场景与立绘推进仅增加引用计数，
-//!    只有在执行 `SetVar` 时才通过 `Arc::make_mut` 触发写时复制，使 500 步 Rollback 历史占用内存极小且单步快照低于微秒级。
-//! 2. 所有指令积木执行均使用穷尽式 `match` 分发，严禁使用 `_ =>` 静默忽略新增指令。
+//! 1. 变量表采用 `Arc<BTreeMap<String, VariableValue>>` 结构共享，常规推进零变量表深拷贝。
+//! 2. 完整实现 `CallFragment` 可序列化子例程调用栈与 `PerformanceSegment` 时间轴演出段（菜单/切后台时整段锁定暂停）。
+//! 3. 所有 28 种指令积木采用穷尽式 `match` 分发，严禁使用 `_ =>` 兜底。
+
+pub mod lookahead;
 
 use avg_schema::{
-    AudioChannel, BlockId, ChapterId, ChoiceOption, CompareOp, ENTRY_FRAGMENT_NAME, FragmentId,
-    Project, SaveSlot, StoryBlock, VariableValue,
+    AudioChannel, BlockId, ChapterId, ChoiceOption, CompareOp, ENTRY_FRAGMENT_NAME,
+    FragmentCallFrame, FragmentId, PerformanceSegment, Project, SaveSlot, StoryBlock,
+    TimelineKeyframe, VariableValue,
 };
-use avg_stage::StageState;
+use avg_stage::{ActiveFloatingText, StageState};
+pub use lookahead::{DEFAULT_LOOKAHEAD_BLOCKS, collect_lookahead_assets};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use thiserror::Error;
 
-/// Rollback 历史栈最大保留步数上限，防止无限游玩撑爆内存。
+/// Rollback 历史栈最大保留步数上限。
 pub const MAX_ROLLBACK_FRAMES: usize = 500;
 
 /// 虚拟机运行期边界错误。
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum VmError {
-    /// 指定的目标积木在当前章节中不存在（用于“从此处预览”定点跳转校验）。
     #[error("target block not found: '{0}'")]
     TargetBlockNotFound(String),
 
-    /// 玩家提交的分支选项下标越界或当前并未处于分支等待态。
     #[error("invalid branch choice index: {0}")]
     InvalidBranchChoice(usize),
 
-    /// 存档数据指向的章节或片段在当前工程版本中无法解析。
     #[error("save slot target chapter '{chapter_id}' or fragment '{fragment_id}' not found")]
     SaveTargetNotFound {
         chapter_id: String,
@@ -37,30 +38,41 @@ pub enum VmError {
     },
 }
 
-/// 单步可逆回滚帧快照（利用 `Arc` 共享未发生突变的变量表）。
+/// 单步可逆回滚帧快照（包含 `CallFragment` 调用栈与 COW 变量引用）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RollbackFrame {
     pub chapter_index: usize,
     pub fragment_id: FragmentId,
     pub block_index: usize,
+    pub call_stack: Vec<FragmentCallFrame>,
     pub variables: Arc<BTreeMap<String, VariableValue>>,
     pub stage: StageState,
     pub pending_choices: Option<Vec<ChoiceOption>>,
 }
 
-/// 单次推进后的虚拟机停顿原因，供 UI 或预览器决定下一步交互。
+/// 单次推进后的虚拟机停顿原因。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum VmStepOutcome {
-    /// 停留在一条需要玩家点击推进的对话或旁白上。
-    WaitingForAdvance { block_id: BlockId },
-    /// 停留在分支选项弹层，等待玩家做出选择。
+    WaitingForAdvance {
+        block_id: BlockId,
+    },
     WaitingForChoice {
         block_id: BlockId,
         options: Vec<ChoiceOption>,
     },
-    /// 全部章节执行完毕，到达剧本终点。
+    PlayingPerformance {
+        segment: PerformanceSegment,
+    },
+    ReturnedToTitle,
     Finished,
+}
+
+#[derive(Debug, Clone)]
+struct RunningTimeline {
+    segment: PerformanceSegment,
+    keyframes: Vec<TimelineKeyframe>,
+    next_keyframe_index: usize,
 }
 
 /// 确定性剧本虚拟机实例。
@@ -70,9 +82,12 @@ pub struct StoryVm {
     chapter_index: usize,
     fragment_id: FragmentId,
     block_index: usize,
+    call_stack: Vec<FragmentCallFrame>,
     variables: Arc<BTreeMap<String, VariableValue>>,
+    global_variables: BTreeMap<String, VariableValue>,
     stage: StageState,
     pending_choices: Option<Vec<ChoiceOption>>,
+    running_timeline: Option<RunningTimeline>,
     rollback_history: VecDeque<RollbackFrame>,
 }
 
@@ -83,36 +98,97 @@ impl StoryVm {
         let entry = first_chapter
             .entry_fragment()
             .expect("boundary-validated chapter must contain main fragment");
+        let mut stage = StageState::new();
+        stage.active_theme = project.active_theme;
 
         Self {
             variables: Arc::new(project.initial_variables.clone()),
+            global_variables: BTreeMap::new(),
             chapter_index: 0,
             fragment_id: entry.id.clone(),
             block_index: 0,
-            stage: StageState::new(),
+            call_stack: Vec::new(),
+            stage,
             pending_choices: None,
+            running_timeline: None,
             rollback_history: VecDeque::with_capacity(64),
             project,
         }
     }
 
-    /// 获取当前舞台视觉状态只读引用。
     pub fn stage(&self) -> &StageState {
         &self.stage
     }
 
-    /// 获取当前变量表只读视图。
+    pub fn stage_mut(&mut self) -> &mut StageState {
+        &mut self.stage
+    }
+
     pub fn variables(&self) -> &BTreeMap<String, VariableValue> {
         &self.variables
     }
 
-    /// 当前可回退的历史步数。
     pub fn rollback_len(&self) -> usize {
         self.rollback_history.len()
     }
 
-    /// 向前推进直到遇到下一个玩家交互停顿点（对话、旁白、分支选项或剧本结束）。
+    /// 获取当前游标向后前瞻的待预加载素材路径列表（覆盖分支选项与条件分叉）。
+    pub fn lookahead_assets(&self) -> Vec<String> {
+        collect_lookahead_assets(
+            &self.project,
+            self.chapter_index,
+            &self.fragment_id,
+            self.block_index,
+            DEFAULT_LOOKAHEAD_BLOCKS,
+        )
+    }
+
+    /// 菜单打开、窗口最小化或 Steam Overlay 弹出时暂停/恢复当前正在播放的时间轴演出段。
+    pub fn set_performance_paused(&mut self, paused: bool) {
+        if let Some(tl) = &mut self.running_timeline {
+            tl.segment.paused = paused;
+            self.stage.active_performance = Some(tl.segment.clone());
+        }
+    }
+
+    /// 按帧推进时间轴演出段计时并触发到期关键帧；演出播完后自动解除锁定。
+    pub fn tick_performance(&mut self, delta_ms: u32) -> bool {
+        let Some(mut tl) = self.running_timeline.take() else {
+            return false;
+        };
+        if tl.segment.paused {
+            self.running_timeline = Some(tl);
+            return true;
+        }
+
+        tl.segment.elapsed_ms = (tl.segment.elapsed_ms + delta_ms).min(tl.segment.duration_ms);
+        while let Some(kf) = tl.keyframes.get(tl.next_keyframe_index) {
+            if kf.offset_ms > tl.segment.elapsed_ms {
+                break;
+            }
+            let action = (*kf.action).clone();
+            tl.next_keyframe_index += 1;
+            let _ = self.execute_single_block(&action);
+        }
+
+        if tl.segment.elapsed_ms >= tl.segment.duration_ms {
+            self.stage.active_performance = None;
+            return false;
+        }
+
+        self.stage.active_performance = Some(tl.segment.clone());
+        self.running_timeline = Some(tl);
+        true
+    }
+
+    /// 向前推进直到遇到下一个玩家交互停顿点；演出段激活期间拒绝手动推进。
     pub fn step(&mut self) -> VmStepOutcome {
+        if let Some(tl) = &self.running_timeline {
+            return VmStepOutcome::PlayingPerformance {
+                segment: tl.segment.clone(),
+            };
+        }
+
         if let Some(options) = &self.pending_choices {
             let current_block_id = self
                 .current_block()
@@ -126,35 +202,38 @@ impl StoryVm {
 
         self.capture_rollback_frame();
 
-        while let Some(block) = self.current_block().cloned() {
-            self.block_index += 1;
-            if let Some(outcome) = self.execute_single_block(&block) {
-                return outcome;
-            }
-        }
-
-        // 当前片段执行到底后，若后续仍有章节则自动切入下一章的 main 片段。
-        while self.chapter_index + 1 < self.project.chapters.len() {
-            self.chapter_index += 1;
-            let next_chapter = &self.project.chapters[self.chapter_index];
-            let entry = next_chapter
-                .entry_fragment()
-                .expect("boundary-validated chapter must contain main fragment");
-            self.fragment_id = entry.id.clone();
-            self.block_index = 0;
-
+        loop {
             while let Some(block) = self.current_block().cloned() {
                 self.block_index += 1;
                 if let Some(outcome) = self.execute_single_block(&block) {
                     return outcome;
                 }
             }
-        }
 
-        VmStepOutcome::Finished
+            // 若当前处于 `CallFragment` 子片段调用中，执行完毕后自动弹出返回帧回到父片段断点。
+            if let Some(return_frame) = self.call_stack.pop() {
+                self.chapter_index = return_frame.return_chapter_index;
+                self.fragment_id = return_frame.return_fragment_id;
+                self.block_index = return_frame.return_block_index;
+                continue;
+            }
+
+            if self.chapter_index + 1 < self.project.chapters.len() {
+                self.chapter_index += 1;
+                let next_chapter = &self.project.chapters[self.chapter_index];
+                let entry = next_chapter
+                    .entry_fragment()
+                    .expect("boundary-validated chapter must contain main fragment");
+                self.fragment_id = entry.id.clone();
+                self.block_index = 0;
+                continue;
+            }
+
+            return VmStepOutcome::Finished;
+        }
     }
 
-    /// 提交玩家在 `Branch` 停顿点选择的选项下标，跳转至目标片段并继续推进到下一交互点。
+    /// 提交玩家在 `Branch` 停顿点选择的选项下标。
     pub fn choose_branch(&mut self, option_index: usize) -> Result<VmStepOutcome, VmError> {
         let Some(options) = self.pending_choices.take() else {
             return Err(VmError::InvalidBranchChoice(option_index));
@@ -180,7 +259,7 @@ impl StoryVm {
         Ok(self.step())
     }
 
-    /// 时光倒流回退指定步数，精确恢复舞台画面、立绘、BGM 与变量快照。
+    /// 时光倒流回退指定步数，精确恢复舞台画面、调用栈与变量快照。
     pub fn rollback_steps(&mut self, steps: usize) -> usize {
         let mut restored_count = 0;
         for _ in 0..steps {
@@ -190,15 +269,17 @@ impl StoryVm {
             self.chapter_index = frame.chapter_index;
             self.fragment_id = frame.fragment_id;
             self.block_index = frame.block_index;
+            self.call_stack = frame.call_stack;
             self.variables = frame.variables;
             self.stage = frame.stage;
             self.pending_choices = frame.pending_choices;
+            self.running_timeline = None;
             restored_count += 1;
         }
         restored_count
     }
 
-    /// 快速前向模拟至目标积木（用于编辑器右键“从此处开始预览”，毫秒级推演前置背景、立绘与变量）。
+    /// 快速前向模拟至目标积木。
     pub fn fast_forward_to_block(&mut self, target_id: &BlockId) -> Result<VmStepOutcome, VmError> {
         let Some((ch_idx, frag_id, target_idx)) = self.locate_block(target_id) else {
             return Err(VmError::TargetBlockNotFound(target_id.0.clone()));
@@ -207,7 +288,9 @@ impl StoryVm {
         self.chapter_index = ch_idx;
         self.fragment_id = frag_id;
         self.block_index = 0;
+        self.call_stack.clear();
         self.pending_choices = None;
+        self.running_timeline = None;
         self.rollback_history.clear();
         self.stage.clear_reusing_capacity();
         self.variables = Arc::new(self.project.initial_variables.clone());
@@ -223,12 +306,11 @@ impl StoryVm {
         Ok(self.step())
     }
 
-    /// 返回当前所处章节 ID。
     pub fn current_chapter_id(&self) -> &ChapterId {
         &self.project.chapters[self.chapter_index].id
     }
 
-    /// 捕获当前交互停顿点的持久化存档槽位（记录精确剧本游标与已提交变量快照）。
+    /// 捕获包含子片段调用栈的持久化存档槽位。
     pub fn capture_save_slot(&self, slot_index: u32, timestamp_utc_ms: u64) -> SaveSlot {
         let summary_text = self
             .stage
@@ -243,12 +325,13 @@ impl StoryVm {
             chapter_id: self.current_chapter_id().clone(),
             fragment_id: self.fragment_id.clone(),
             block_index: self.block_index.saturating_sub(1),
+            call_stack: self.call_stack.clone(),
             summary_text,
             variables: (*self.variables).clone(),
         }
     }
 
-    /// 从持久化存档槽位确定性恢复舞台视觉层、变量快照与当前交互停顿点。
+    /// 从存档槽位确定性恢复舞台、调用栈与变量快照。
     pub fn restore_save_slot(&mut self, slot: &SaveSlot) -> Result<VmStepOutcome, VmError> {
         let ch_idx = self
             .project
@@ -274,27 +357,19 @@ impl StoryVm {
         self.chapter_index = ch_idx;
         self.fragment_id = slot.fragment_id.clone();
         self.block_index = 0;
+        self.call_stack = slot.call_stack.clone();
         self.pending_choices = None;
+        self.running_timeline = None;
         self.rollback_history.clear();
         self.stage.clear_reusing_capacity();
 
-        // 仅回放存档游标之前的场景、立绘与背景音乐设置以重建舞台，变量表严格以存档值覆盖。
         while self.block_index < slot.block_index {
             let Some(block) = self.current_block().cloned() else {
                 break;
             };
             self.block_index += 1;
-            match &block {
-                StoryBlock::Scene { .. }
-                | StoryBlock::CharacterStage { .. }
-                | StoryBlock::Sound { .. } => {
-                    let _ = self.execute_single_block(&block);
-                }
-                StoryBlock::Dialogue { .. }
-                | StoryBlock::Narration { .. }
-                | StoryBlock::Branch { .. }
-                | StoryBlock::If { .. }
-                | StoryBlock::SetVar { .. } => {}
+            if is_visual_setup_block(&block) {
+                let _ = self.execute_single_block(&block);
             }
         }
 
@@ -310,7 +385,7 @@ impl StoryVm {
             chapter_index: self.chapter_index,
             fragment_id: self.fragment_id.clone(),
             block_index: self.block_index,
-            // 仅克隆 Arc 引用计数指针，零变量表深拷贝。
+            call_stack: self.call_stack.clone(),
             variables: Arc::clone(&self.variables),
             stage: self.stage.clone(),
             pending_choices: self.pending_choices.clone(),
@@ -336,13 +411,50 @@ impl StoryVm {
                     block_id: id.clone(),
                 })
             }
+            StoryBlock::FloatingText {
+                text,
+                x_percent,
+                y_percent,
+                ..
+            } => {
+                self.stage.floating_texts.push(ActiveFloatingText {
+                    text: text.clone(),
+                    x_percent: *x_percent,
+                    y_percent: *y_percent,
+                });
+                None
+            }
+            StoryBlock::SwitchDialogueStyle { style, .. } => {
+                self.stage.dialogue_style = *style;
+                None
+            }
+            StoryBlock::Comment { .. } | StoryBlock::Wait { .. } => None,
             StoryBlock::Scene {
                 scene_id,
                 background_uri,
+                parallax_layers,
+                mouse_parallax_amplitude,
+                transition,
+                transition_ms,
                 ..
             } => {
                 self.stage.background_scene_id = Some(scene_id.clone());
                 self.stage.background_uri = Some(background_uri.clone());
+                self.stage.parallax_layers = parallax_layers.clone();
+                self.stage.mouse_parallax_amplitude = *mouse_parallax_amplitude;
+                self.stage.active_transition = if *transition_ms > 0 {
+                    Some((*transition, 1.0))
+                } else {
+                    None
+                };
+                None
+            }
+            StoryBlock::DestroyScene { scene_id, .. } => {
+                if self.stage.background_scene_id.as_deref() == Some(scene_id.as_str()) {
+                    self.stage.background_scene_id = None;
+                    self.stage.background_uri = None;
+                    self.stage.parallax_layers.clear();
+                }
                 None
             }
             StoryBlock::CharacterStage {
@@ -350,17 +462,120 @@ impl StoryVm {
                 portrait_uri,
                 x_percent,
                 y_percent,
+                scale,
                 ..
             } => {
-                self.stage
-                    .upsert_portrait(character_id, portrait_uri, *x_percent, *y_percent);
+                self.stage.upsert_portrait(
+                    character_id,
+                    portrait_uri,
+                    *x_percent,
+                    *y_percent,
+                    *scale,
+                );
                 None
             }
-            StoryBlock::Branch { id, options } => {
-                self.pending_choices = Some(options.clone());
+            StoryBlock::RemoveCharacter { character_id, .. } => {
+                self.stage.remove_portrait(character_id);
+                None
+            }
+            StoryBlock::AnimateSprite {
+                character_id,
+                preset,
+                ..
+            } => {
+                if let Some(p) = self
+                    .stage
+                    .portraits
+                    .iter_mut()
+                    .find(|p| p.character_id == *character_id)
+                {
+                    p.last_motion = Some(*preset);
+                }
+                None
+            }
+            StoryBlock::PortraitStyleRule {
+                highlight_active_speaker,
+                inactive_dim_factor,
+                ..
+            } => {
+                self.stage.speaker_focus_rule =
+                    Some((*highlight_active_speaker, *inactive_dim_factor));
+                None
+            }
+            StoryBlock::Camera {
+                offset_x,
+                offset_y,
+                zoom,
+                filters,
+                ..
+            } => {
+                self.stage.camera_offset = [*offset_x, *offset_y];
+                self.stage.camera_zoom = *zoom;
+                self.stage.camera_filters = *filters;
+                None
+            }
+            StoryBlock::ResetCamera { .. } => {
+                self.stage.reset_camera();
+                None
+            }
+            StoryBlock::Curtain {
+                closed,
+                mode,
+                color_hex,
+                ..
+            } => {
+                self.stage.curtain = Some((*closed, *mode, parse_hex_rgba(color_hex)));
+                None
+            }
+            StoryBlock::Particle {
+                enabled,
+                preset,
+                intensity,
+                ..
+            } => {
+                self.stage.active_particles = if *enabled {
+                    Some((*preset, (*intensity).max(0.4)))
+                } else {
+                    None
+                };
+                None
+            }
+            StoryBlock::Sound {
+                channel, audio_uri, ..
+            } => {
+                if *channel == AudioChannel::Bgm {
+                    self.stage.active_bgm_uri = Some(audio_uri.clone());
+                }
+                None
+            }
+            StoryBlock::StopSound { channel, .. } => {
+                if *channel == AudioChannel::Bgm {
+                    self.stage.active_bgm_uri = None;
+                }
+                None
+            }
+            StoryBlock::Video { video_uri, .. } => {
+                self.stage.active_video_uri = Some(video_uri.clone());
+                None
+            }
+            StoryBlock::StopVideo { .. } => {
+                self.stage.active_video_uri = None;
+                None
+            }
+            StoryBlock::Branch { id, options, .. } => {
+                let visible: Vec<ChoiceOption> = options
+                    .iter()
+                    .filter(|opt| {
+                        opt.visible_if_flag.as_ref().is_none_or(|flag| {
+                            matches!(self.variables.get(flag), Some(VariableValue::Bool(true)))
+                        })
+                    })
+                    .cloned()
+                    .collect();
+                self.pending_choices = Some(visible.clone());
                 Some(VmStepOutcome::WaitingForChoice {
                     block_id: id.clone(),
-                    options: options.clone(),
+                    options: visible,
                 })
             }
             StoryBlock::If {
@@ -371,7 +586,11 @@ impl StoryVm {
                 else_blocks,
                 ..
             } => {
-                let matched = evaluate_condition(self.variables.get(variable_key), *op, expected);
+                let actual = self
+                    .variables
+                    .get(variable_key)
+                    .or_else(|| self.global_variables.get(variable_key));
+                let matched = evaluate_condition(actual, *op, expected);
                 let branch_blocks = if matched { then_blocks } else { else_blocks };
                 for nested in branch_blocks {
                     if let Some(outcome) = self.execute_single_block(nested) {
@@ -383,20 +602,72 @@ impl StoryVm {
             StoryBlock::SetVar {
                 variable_key,
                 value,
+                persistent_global,
                 ..
             } => {
-                // 仅在变量真正被写入时通过 Arc::make_mut 执行写时复制。
-                Arc::make_mut(&mut self.variables).insert(variable_key.clone(), value.clone());
-                None
-            }
-            StoryBlock::Sound {
-                channel, audio_uri, ..
-            } => {
-                if *channel == AudioChannel::Bgm {
-                    self.stage.active_bgm_uri = Some(audio_uri.clone());
+                if *persistent_global {
+                    self.global_variables
+                        .insert(variable_key.clone(), value.clone());
+                } else {
+                    Arc::make_mut(&mut self.variables).insert(variable_key.clone(), value.clone());
                 }
                 None
             }
+            StoryBlock::CallFragment {
+                target_fragment_id, ..
+            } => {
+                let target_exists = self.project.chapters[self.chapter_index]
+                    .fragments
+                    .iter()
+                    .any(|f| f.id == *target_fragment_id);
+                if target_exists {
+                    self.call_stack.push(FragmentCallFrame {
+                        return_chapter_index: self.chapter_index,
+                        return_fragment_id: self.fragment_id.clone(),
+                        return_block_index: self.block_index,
+                    });
+                    self.fragment_id = target_fragment_id.clone();
+                    self.block_index = 0;
+                }
+                None
+            }
+            StoryBlock::ReturnToEntry { .. } => {
+                self.call_stack.clear();
+                self.pending_choices = None;
+                self.running_timeline = None;
+                Some(VmStepOutcome::ReturnedToTitle)
+            }
+            StoryBlock::PerformanceSegment {
+                id,
+                name,
+                duration_ms,
+                keyframes,
+            } => {
+                let mut sorted = keyframes.clone();
+                sorted.sort_by_key(|k| k.offset_ms);
+                let seg = PerformanceSegment {
+                    id: id.clone(),
+                    name: name.clone(),
+                    elapsed_ms: 0,
+                    duration_ms: (*duration_ms).max(1),
+                    paused: false,
+                };
+                self.stage.active_performance = Some(seg.clone());
+                self.running_timeline = Some(RunningTimeline {
+                    segment: seg.clone(),
+                    keyframes: sorted,
+                    next_keyframe_index: 0,
+                });
+                let _ = self.tick_performance(0);
+                Some(VmStepOutcome::PlayingPerformance { segment: seg })
+            }
+            StoryBlock::ShowExtensionUi {
+                extension_ui_id, ..
+            } => {
+                self.stage.active_extension_ui = Some(extension_ui_id.clone());
+                None
+            }
+            StoryBlock::CallExtensionFunction { .. } => None,
         }
     }
 
@@ -421,6 +692,43 @@ impl StoryVm {
         }
         None
     }
+}
+
+fn is_visual_setup_block(block: &StoryBlock) -> bool {
+    matches!(
+        block,
+        StoryBlock::SwitchDialogueStyle { .. }
+            | StoryBlock::Scene { .. }
+            | StoryBlock::DestroyScene { .. }
+            | StoryBlock::CharacterStage { .. }
+            | StoryBlock::RemoveCharacter { .. }
+            | StoryBlock::PortraitStyleRule { .. }
+            | StoryBlock::Camera { .. }
+            | StoryBlock::ResetCamera { .. }
+            | StoryBlock::Curtain { .. }
+            | StoryBlock::Particle { .. }
+            | StoryBlock::Sound { .. }
+            | StoryBlock::StopSound { .. }
+    )
+}
+
+fn parse_hex_rgba(hex: &str) -> [f32; 4] {
+    let trimmed = hex.trim_start_matches('#');
+    if trimmed.len() == 6
+        && let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&trimmed[0..2], 16),
+            u8::from_str_radix(&trimmed[2..4], 16),
+            u8::from_str_radix(&trimmed[4..6], 16),
+        )
+    {
+        return [
+            f32::from(r) / 255.0,
+            f32::from(g) / 255.0,
+            f32::from(b) / 255.0,
+            1.0,
+        ];
+    }
+    [0.0, 0.0, 0.0, 1.0]
 }
 
 fn evaluate_condition(
@@ -457,91 +765,83 @@ fn evaluate_condition(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use avg_schema::Fragment;
 
     #[test]
-    fn deterministic_step_and_cow_rollback_restores_exact_state() {
-        let mut project = Project::blank("p1", "RollbackTest");
+    fn subroutine_call_fragment_stack_and_lookahead_work_deterministically() {
+        let mut project = Project::blank("p-sub", "SubroutineTest");
         project.chapters[0].fragments[0].blocks = vec![
-            StoryBlock::SetVar {
-                id: BlockId("b1".to_owned()),
-                variable_key: "affection".to_owned(),
-                value: VariableValue::Int(10),
+            StoryBlock::CallFragment {
+                id: BlockId("call-1".to_owned()),
+                target_fragment_id: FragmentId("frag-sub".to_owned()),
             },
             StoryBlock::Dialogue {
-                id: BlockId("b2".to_owned()),
+                id: BlockId("after-call".to_owned()),
                 speaker: "Makoto".to_owned(),
                 portrait_id: None,
-                text: "第一句台词".to_owned(),
-                voice_uri: None,
-            },
-            StoryBlock::SetVar {
-                id: BlockId("b3".to_owned()),
-                variable_key: "affection".to_owned(),
-                value: VariableValue::Int(25),
-            },
-            StoryBlock::Dialogue {
-                id: BlockId("b4".to_owned()),
-                speaker: "Makoto".to_owned(),
-                portrait_id: None,
-                text: "第二句台词".to_owned(),
+                text: "子片段返回后的父流程台词".to_owned(),
                 voice_uri: None,
             },
         ];
+        project.chapters[0].fragments.push(Fragment {
+            id: FragmentId("frag-sub".to_owned()),
+            name: "sub".to_owned(),
+            blocks: vec![
+                StoryBlock::Sound {
+                    id: BlockId("sub-bgm".to_owned()),
+                    channel: AudioChannel::Bgm,
+                    audio_uri: "bgm/sub_theme.ogg".to_owned(),
+                    loop_playback: true,
+                },
+                StoryBlock::Dialogue {
+                    id: BlockId("sub-dlg".to_owned()),
+                    speaker: "Yiye".to_owned(),
+                    portrait_id: None,
+                    text: "子片段内部台词".to_owned(),
+                    voice_uri: None,
+                },
+            ],
+        });
 
         let mut vm = StoryVm::new(Arc::new(project));
-        let first = vm.step();
+        // 验证前瞻预加载器能穿透 CallFragment 发现子片段内的音频资源。
+        let prefetched = vm.lookahead_assets();
+        assert!(prefetched.contains(&"bgm/sub_theme.ogg".to_owned()));
+
+        let in_sub = vm.step();
         assert_eq!(
-            first,
+            in_sub,
             VmStepOutcome::WaitingForAdvance {
-                block_id: BlockId("b2".to_owned())
+                block_id: BlockId("sub-dlg".to_owned())
             }
         );
-        assert_eq!(
-            vm.variables().get("affection"),
-            Some(&VariableValue::Int(10))
-        );
 
-        let second = vm.step();
+        // 在子片段内部存档，继续返回父片段后再读档，必须精确恢复回子片段并保留返回调用栈！
+        let mid_sub_save = vm.capture_save_slot(2, 1_700_000_123_000);
+
+        let returned = vm.step();
         assert_eq!(
-            second,
+            returned,
             VmStepOutcome::WaitingForAdvance {
-                block_id: BlockId("b4".to_owned())
+                block_id: BlockId("after-call".to_owned())
             }
         );
-        assert_eq!(
-            vm.variables().get("affection"),
-            Some(&VariableValue::Int(25))
-        );
 
-        // 单步回滚后必须回到执行第二段推进前的状态（affection == 10，台词回到第一句）。
-        assert_eq!(vm.rollback_steps(1), 1);
-        assert_eq!(
-            vm.variables().get("affection"),
-            Some(&VariableValue::Int(10))
-        );
-        assert_eq!(
-            vm.stage().dialogue.as_ref().map(|d| d.text.as_str()),
-            Some("第一句台词")
-        );
-
-        // 在第一句处存档，继续推进到第二句后读档，必须精确还原至第一句与好感度 10。
-        let saved = vm.capture_save_slot(1, 1_700_000_000_000);
-        let _ = vm.step();
-        assert_eq!(
-            vm.variables().get("affection"),
-            Some(&VariableValue::Int(25))
-        );
-
-        let restored = vm.restore_save_slot(&saved).expect("读档必须成功");
+        let restored = vm
+            .restore_save_slot(&mid_sub_save)
+            .expect("子片段内读档必须成功");
         assert_eq!(
             restored,
             VmStepOutcome::WaitingForAdvance {
-                block_id: BlockId("b2".to_owned())
+                block_id: BlockId("sub-dlg".to_owned())
             }
         );
+        let resumed_parent = vm.step();
         assert_eq!(
-            vm.variables().get("affection"),
-            Some(&VariableValue::Int(10))
+            resumed_parent,
+            VmStepOutcome::WaitingForAdvance {
+                block_id: BlockId("after-call".to_owned())
+            }
         );
     }
 }

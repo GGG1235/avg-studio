@@ -6,7 +6,7 @@ using AvgStudio.Win.Interop;
 namespace AvgStudio.Win.State;
 
 /// <summary>
-/// 列表中单条指令积木的轻量只读视图项，专供虚拟化列表与智能属性检查器绑定。
+/// 列表中单条指令积木的轻量只读视图项。
 /// </summary>
 public sealed record BlockListItem(
     string BlockId,
@@ -17,7 +17,7 @@ public sealed record BlockListItem(
     string SecondaryText);
 
 /// <summary>
-/// Windows 原生壳的薄视图状态仓库：所有编辑、预览、存读档及加密出包操作均通过 `EditorCommand` 单向驱动 Rust 内核。
+/// Windows 原生壳视图状态仓库：驱动 M2 全量 28 种积木、4 套 11 槽位主题、叙事流程图静态诊断与九宫格智能检查器。
 /// </summary>
 public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
 {
@@ -29,6 +29,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private BlockListItem? _selectedBlock;
     private string _editPrimaryText = string.Empty;
     private string _editSecondaryText = string.Empty;
+    private string _onStageSummary = "-";
     private string _statusBanner = string.Empty;
 
     public StudioViewStore()
@@ -41,11 +42,17 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
 
     public ObservableCollection<BlockListItem> Blocks { get; } = [];
 
+    public ObservableCollection<string> FlowGraphItems { get; } = [];
+
+    public ObservableCollection<string> SpeakerSuggestions { get; } = [];
+
     public string this[string i18nKey] => AvgFfiNative.Translate(_handle, i18nKey);
 
     public string ActiveLocale => AvgFfiNative.CurrentLocale(_handle);
 
     public string WindowTitle => $"{this["app.title"]} — {this["app.subtitle"]}";
+
+    public string OnStageCharactersText => _onStageSummary;
 
     public string StatusText =>
         string.IsNullOrEmpty(_statusBanner)
@@ -126,6 +133,28 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         Notify(nameof(ActiveLocale));
     }
 
+    public void SwitchTheme(string themeSlug) =>
+        DispatchAndRefresh(new { cmd = "set_project_theme", theme = themeSlug }, reloadList: true);
+
+    public void ApplyAnchor(string anchorCode)
+    {
+        if (_selectedBlock is null)
+        {
+            return;
+        }
+
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "apply_anchor_preset",
+                chapter_id = "ch-01",
+                fragment_id = "frag-main",
+                block_id = _selectedBlock.BlockId,
+                anchor = anchorCode
+            },
+            reloadList: true);
+    }
+
     public void CreateNewBlankProject()
     {
         _currentProjectFilePath = null;
@@ -158,58 +187,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     public void InsertStandardBlock(string blockKind)
     {
         string id = $"blk-{blockKind}-{_revision + 1}";
-        object blockPayload = blockKind switch
-        {
-            "dialogue" => new { type = "dialogue", id, speaker = "Makoto", text = "..." },
-            "narration" => new { type = "narration", id, text = "..." },
-            "scene" => new
-            {
-                type = "scene",
-                id,
-                scene_id = "classroom",
-                background_uri = "backgrounds/classroom.webp",
-                transition_ms = 500
-            },
-            "characterStage" => new
-            {
-                type = "characterStage",
-                id,
-                character_id = "makoto",
-                portrait_uri = "characters/makoto.webp",
-                x_percent = 50.0,
-                y_percent = 55.0
-            },
-            "branch" => new
-            {
-                type = "branch",
-                id,
-                options = new[]
-                {
-                    new { label = "Option A", target_fragment_id = "frag-main" },
-                    new { label = "Option B", target_fragment_id = "frag-main" }
-                }
-            },
-            "if" => new
-            {
-                type = "if",
-                id,
-                variable_key = "affection",
-                op = "gte",
-                expected = 10,
-                then_blocks = Array.Empty<object>(),
-                else_blocks = Array.Empty<object>()
-            },
-            "setVar" => new { type = "setVar", id, variable_key = "affection", value = 10 },
-            "sound" => new
-            {
-                type = "sound",
-                id,
-                channel = "bgm",
-                audio_uri = "bgm/theme.ogg",
-                loop_playback = true
-            },
-            _ => new { type = "narration", id, text = "..." },
-        };
+        object blockPayload = BuildDefaultBlockPayload(blockKind, id);
 
         DispatchAndRefresh(
             new
@@ -252,14 +230,17 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         string id = _selectedBlock.BlockId;
         object? replacement = _selectedBlock.BlockKind switch
         {
-            "dialogue" => new
-            {
-                type = "dialogue",
-                id,
-                speaker = _editSecondaryText,
-                text = _editPrimaryText
-            },
+            "dialogue" => new { type = "dialogue", id, speaker = _editSecondaryText, text = _editPrimaryText },
             "narration" => new { type = "narration", id, text = _editPrimaryText },
+            "floatingText" => new
+            {
+                type = "floatingText",
+                id,
+                text = _editPrimaryText,
+                x_percent = 50.0,
+                y_percent = 40.0,
+                duration_ms = 1200
+            },
             "scene" => new
             {
                 type = "scene",
@@ -275,7 +256,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                 character_id = _editSecondaryText,
                 portrait_uri = _editPrimaryText,
                 x_percent = 50.0,
-                y_percent = 55.0
+                y_percent = 55.0,
+                scale = 1.0
             },
             "sound" => new
             {
@@ -288,20 +270,12 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             _ => null,
         };
 
-        if (replacement is null)
+        if (replacement is not null)
         {
-            return;
+            DispatchAndRefresh(
+                new { cmd = "replace_block", chapter_id = "ch-01", fragment_id = "frag-main", block = replacement },
+                reloadList: true);
         }
-
-        DispatchAndRefresh(
-            new
-            {
-                cmd = "replace_block",
-                chapter_id = "ch-01",
-                fragment_id = "frag-main",
-                block = replacement
-            },
-            reloadList: true);
     }
 
     public void PlayFromStart() =>
@@ -342,6 +316,101 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             _handle = nint.Zero;
         }
     }
+
+    private static object BuildDefaultBlockPayload(string blockKind, string id) => blockKind switch
+    {
+        "dialogue" => new { type = "dialogue", id, speaker = "Makoto", text = "..." },
+        "floatingText" => new { type = "floatingText", id, text = "Chapter I", x_percent = 50.0, y_percent = 35.0, duration_ms = 1200 },
+        "scene" => new
+        {
+            type = "scene",
+            id,
+            scene_id = "snow_station",
+            background_uri = "backgrounds/station.webp",
+            mouse_parallax_amplitude = 14.0,
+            transition = new { mode = "rule_mask", mask_index = 8, softness = 0.08 },
+            transition_ms = 600
+        },
+        "characterStage" => new
+        {
+            type = "characterStage",
+            id,
+            character_id = "makoto",
+            portrait_uri = "characters/makoto.webp",
+            anchor = "center",
+            x_percent = 50.0,
+            y_percent = 55.0,
+            scale = 1.0
+        },
+        "camera" => new
+        {
+            type = "camera",
+            id,
+            offset_x = 0.0,
+            offset_y = 0.0,
+            zoom = 1.06,
+            filters = new
+            {
+                vignette = 0.35,
+                exposure = 0.05,
+                brightness = 0.0,
+                contrast = 1.05,
+                saturation = 1.1,
+                temperature = 0.12,
+                lut_intensity = 0.4,
+                bloom = 0.3,
+                godray = 0.2,
+                chromatic_aberration = 0.15,
+                film_grain = 0.08,
+                shockwave = 0.0,
+                glitch = 0.0,
+                crt_scanlines = 0.0,
+                pixelate = 0.0,
+                sharpen = 0.0,
+                radial_blur = 0.0,
+                motion_blur = 0.0,
+                zoom_blur = 0.0,
+                dof_blur = 0.0,
+                sepia = 0.0,
+                invert = 0.0
+            },
+            duration_ms = 600
+        },
+        "curtain" => new { type = "curtain", id, closed = true, mode = "cinematic_letterbox", color_hex = "#000000", duration_ms = 400 },
+        "particle" => new { type = "particle", id, enabled = true, preset = "snow", intensity = 0.75 },
+        "branch" => new
+        {
+            type = "branch",
+            id,
+            options = new[]
+            {
+                new { label = "Option A", target_fragment_id = "frag-main" },
+                new { label = "Option B", target_fragment_id = "frag-main" }
+            }
+        },
+        "if" => new
+        {
+            type = "if",
+            id,
+            variable_key = "affection",
+            op = "gte",
+            expected = 10,
+            then_blocks = Array.Empty<object>(),
+            else_blocks = Array.Empty<object>()
+        },
+        "setVar" => new { type = "setVar", id, variable_key = "affection", value = 10 },
+        "sound" => new { type = "sound", id, channel = "bgm", audio_uri = "bgm/theme.ogg", loop_playback = true },
+        "callFragment" => new { type = "callFragment", id, target_fragment_id = "frag-main" },
+        "performanceSegment" => new
+        {
+            type = "performanceSegment",
+            id,
+            name = "Climax",
+            duration_ms = 2000,
+            keyframes = Array.Empty<object>()
+        },
+        _ => new { type = "narration", id, text = "..." },
+    };
 
     private void DispatchAndRefresh(object commandPayload, bool reloadList)
     {
@@ -394,11 +463,59 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             }
         }
 
+        PopulateFlowAndAssist(root);
+
         if (prevSelectedId is not null)
         {
             SelectedBlock = Blocks.FirstOrDefault(b => b.BlockId == prevSelectedId);
         }
         Notify(nameof(StatusText));
+    }
+
+    private void PopulateFlowAndAssist(JsonElement root)
+    {
+        FlowGraphItems.Clear();
+        if (root.TryGetProperty("flow_graph", out JsonElement fg))
+        {
+            foreach (JsonElement node in fg.GetProperty("nodes").EnumerateArray())
+            {
+                string name = node.GetProperty("name").GetString() ?? string.Empty;
+                double x = node.GetProperty("x").GetDouble();
+                double y = node.GetProperty("y").GetDouble();
+                int count = node.GetProperty("block_count").GetInt32();
+                FlowGraphItems.Add($"[Node ({x:F0},{y:F0})] {name} ({count} blocks)");
+            }
+
+            foreach (JsonElement diag in fg.GetProperty("diagnostics").EnumerateArray())
+            {
+                string sev = diag.GetProperty("severity").GetString() ?? "info";
+                string msg = diag.GetProperty("message").GetString() ?? string.Empty;
+                FlowGraphItems.Add($"[{sev.ToUpperInvariant()}] {msg}");
+            }
+        }
+
+        SpeakerSuggestions.Clear();
+        if (root.TryGetProperty("inspector_assist", out JsonElement assist))
+        {
+            foreach (JsonElement s in assist.GetProperty("speaker_suggestions").EnumerateArray())
+            {
+                if (s.GetString() is { Length: > 0 } val)
+                {
+                    SpeakerSuggestions.Add(val);
+                }
+            }
+
+            List<string> onstage = [];
+            foreach (JsonElement c in assist.GetProperty("onstage_characters").EnumerateArray())
+            {
+                if (c.GetString() is { Length: > 0 } name)
+                {
+                    onstage.Add(name);
+                }
+            }
+            _onStageSummary = onstage.Count > 0 ? string.Join(", ", onstage) : "-";
+            Notify(nameof(OnStageCharactersText));
+        }
     }
 
     private BlockListItem ParseBlockRow(JsonElement blk)
@@ -408,13 +525,32 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         string titleKey = kind switch
         {
             "dialogue" => "block.dialogue.title",
-            "narration" => "block.narration.title",
+            "floatingText" => "block.floating_text.title",
+            "switchDialogueStyle" => "block.switch_dialogue_style.title",
+            "comment" => "block.comment.title",
             "scene" => "block.scene.title",
+            "destroyScene" => "block.destroy_scene.title",
             "characterStage" => "block.character_stage.title",
+            "removeCharacter" => "block.remove_character.title",
+            "animateSprite" => "block.animate_sprite.title",
+            "portraitStyleRule" => "block.portrait_style_rule.title",
+            "camera" => "block.camera.title",
+            "resetCamera" => "block.reset_camera.title",
+            "curtain" => "block.curtain.title",
+            "particle" => "block.particle.title",
+            "sound" => "block.sound.title",
+            "stopSound" => "block.stop_sound.title",
+            "video" => "block.video.title",
+            "stopVideo" => "block.stop_video.title",
             "branch" => "block.branch.title",
             "if" => "block.if.title",
             "setVar" => "block.set_var.title",
-            "sound" => "block.sound.title",
+            "wait" => "block.wait.title",
+            "callFragment" => "block.call_fragment.title",
+            "returnToEntry" => "block.return_to_entry.title",
+            "performanceSegment" => "block.performance_segment.title",
+            "showExtensionUi" => "block.show_extension_ui.title",
+            "callExtensionFunction" => "block.call_extension_fn.title",
             _ => "block.narration.title",
         };
 
@@ -423,6 +559,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             ?? TryString(blk, "portrait_uri")
             ?? TryString(blk, "audio_uri")
             ?? TryString(blk, "variable_key")
+            ?? TryString(blk, "name")
             ?? id;
 
         string secondary = TryString(blk, "speaker")

@@ -24,6 +24,8 @@ final class StudioMacStore {
     private(set) var undoCount: Int = 0
     private(set) var redoCount: Int = 0
     private(set) var blocks: [BlockRowItem] = []
+    private(set) var flowGraphLines: [String] = []
+    private(set) var onstageCharactersSummary: String = "-"
 
     var selectedBlockId: String?
     var editPrimaryText: String = ""
@@ -74,6 +76,24 @@ final class StudioMacStore {
     func switchLocale(_ code: String) {
         dispatchCommandObject(["cmd": "set_locale", "locale": code], reload: true)
         localeRevision &+= 1
+    }
+
+    func switchTheme(_ themeSlug: String) {
+        dispatchCommandObject(["cmd": "set_project_theme", "theme": themeSlug], reload: true)
+    }
+
+    func applyAnchor(_ anchorCode: String) {
+        guard let targetId = selectedBlockId else { return }
+        dispatchCommandObject(
+            [
+                "cmd": "apply_anchor_preset",
+                "chapter_id": "ch-01",
+                "fragment_id": "frag-main",
+                "block_id": targetId,
+                "anchor": anchorCode
+            ],
+            reload: true
+        )
     }
 
     func createNewBlankProject() {
@@ -144,6 +164,26 @@ final class StudioMacStore {
             blockObj["channel"] = "bgm"
             blockObj["audio_uri"] = "bgm/theme.ogg"
             blockObj["loop_playback"] = true
+        case "camera":
+            blockObj["offset_x"] = 0.0
+            blockObj["offset_y"] = 0.0
+            blockObj["zoom"] = 1.05
+            blockObj["duration_ms"] = 600
+        case "curtain":
+            blockObj["closed"] = true
+            blockObj["mode"] = "cinematic_letterbox"
+            blockObj["color_hex"] = "#000000"
+            blockObj["duration_ms"] = 400
+        case "particle":
+            blockObj["enabled"] = true
+            blockObj["preset"] = "snow"
+            blockObj["intensity"] = 0.75
+        case "callFragment":
+            blockObj["target_fragment_id"] = "frag-main"
+        case "performanceSegment":
+            blockObj["name"] = "Climax"
+            blockObj["duration_ms"] = 2000
+            blockObj["keyframes"] = []
         default:
             blockObj["text"] = "..."
         }
@@ -307,6 +347,31 @@ final class StudioMacStore {
             }
         }
         blocks = parsed
+
+        var flowLines: [String] = []
+        if let fg = root["flow_graph"] as? [String: Any] {
+            if let nodes = fg["nodes"] as? [[String: Any]] {
+                for n in nodes {
+                    let name = (n["name"] as? String) ?? ""
+                    let count = (n["block_count"] as? NSNumber)?.intValue ?? 0
+                    flowLines.append("[Node] \(name) (\(count))")
+                }
+            }
+            if let diags = fg["diagnostics"] as? [[String: Any]] {
+                for d in diags {
+                    let sev = ((d["severity"] as? String) ?? "info").uppercased()
+                    let msg = (d["message"] as? String) ?? ""
+                    flowLines.append("[\(sev)] \(msg)")
+                }
+            }
+        }
+        flowGraphLines = flowLines
+
+        if let assist = root["inspector_assist"] as? [String: Any],
+           let onstage = assist["onstage_characters"] as? [String]
+        {
+            onstageCharactersSummary = onstage.isEmpty ? "-" : onstage.joined(separator: ", ")
+        }
     }
 
     private func consumeRustString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
@@ -381,15 +446,27 @@ struct StudioMacApp: App {
                 }
                 .navigationTitle(store.t("panel.blocks.title"))
             } content: {
-                MetalStageHostView(store: store)
-                    .navigationTitle(store.t("panel.stage.title"))
+                VSplitView {
+                    MetalStageHostView(store: store)
+                    List(store.flowGraphLines, id: \.self) { line in
+                        Text(line).font(.caption)
+                    }
+                }
+                .navigationTitle(store.t("panel.stage.title"))
             } detail: {
                 Form {
+                    LabeledContent(store.t("panel.inspector.onstage_characters"), value: store.onstageCharactersSummary)
                     TextField(store.t("inspector.field.speaker"), text: $store.editSecondaryText)
                     TextEditor(text: $store.editPrimaryText)
-                        .frame(minHeight: 120)
+                        .frame(minHeight: 110)
                     Button(store.t("inspector.action.apply")) {
                         store.applyInspectorChanges()
+                    }
+                    .disabled(store.selectedBlockId == nil)
+                    HStack {
+                        Button("ML") { store.applyAnchor("middle_left") }
+                        Button("C") { store.applyAnchor("center") }
+                        Button("MR") { store.applyAnchor("middle_right") }
                     }
                     .disabled(store.selectedBlockId == nil)
                 }
@@ -422,8 +499,19 @@ struct StudioMacApp: App {
                 Button(store.t("menu.edit.insert_if")) { store.insertStandardBlock("if") }
                 Button(store.t("menu.edit.insert_set_var")) { store.insertStandardBlock("setVar") }
                 Button(store.t("menu.edit.insert_sound")) { store.insertStandardBlock("sound") }
+                Button(store.t("menu.edit.insert_camera")) { store.insertStandardBlock("camera") }
+                Button(store.t("menu.edit.insert_curtain")) { store.insertStandardBlock("curtain") }
+                Button(store.t("menu.edit.insert_particle")) { store.insertStandardBlock("particle") }
+                Button(store.t("menu.edit.insert_call_fragment")) { store.insertStandardBlock("callFragment") }
+                Button(store.t("menu.edit.insert_performance")) { store.insertStandardBlock("performanceSegment") }
                 Divider()
                 Button(store.t("menu.edit.remove_selected")) { store.removeSelectedBlock() }
+            }
+            CommandMenu(store.t("menu.theme")) {
+                Button(store.t("menu.theme.modern_minimal")) { store.switchTheme("modern-minimal") }
+                Button(store.t("menu.theme.campus_notes")) { store.switchTheme("campus-notes") }
+                Button(store.t("menu.theme.comic_ink")) { store.switchTheme("comic-ink") }
+                Button(store.t("menu.theme.classical_folio")) { store.switchTheme("classical-folio") }
             }
             CommandMenu(store.t("menu.preview")) {
                 Button(store.t("menu.preview.play_from_start")) { store.playFromStart() }
