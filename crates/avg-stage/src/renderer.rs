@@ -593,7 +593,8 @@ impl StageGpuRenderer {
 
         if !state.ui_hidden && state.title_screen_overlay.is_none() {
             for ft in &state.floating_texts {
-                let ft_w = ((ft.text.chars().count() as f32) * 20.0 + 56.0).clamp(220.0, w * 0.72);
+                let ft_max_w = (w * 0.72).max(220.0);
+                let ft_w = ((ft.text.chars().count() as f32) * 20.0 + 56.0).clamp(220.0, ft_max_w);
                 let ft_h = 40.0;
                 let fx = ((ft.x_percent / 100.0) * w - ft_w * 0.5)
                     .clamp(12.0, (w - ft_w - 12.0).max(12.0));
