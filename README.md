@@ -20,7 +20,8 @@
   - 内置 **简体中文（`zh-CN`）、English（`en-US`）、日本語（`ja-JP`）、Deutsch（`de-DE`）** 四套严格键对齐词典，支持编辑器与游戏内一键热切换。
   - 支持 `Project.script_translations` 按语言配置剧本台词/旁白/浮字/分支选项译文，未配置时自动回退默认原文；可在 WPF 检查器切换语言后直接编辑对应译文。
 - **现代化原生桌面编辑器 + AI MCP 协作**
-  - Windows 11 DWM Acrylic/Mica 无边框毛玻璃工作台：启动欢迎页（新建空白项目 / 打开项目 / 历史项目列表）、可缩放/平移/全屏的贝塞尔叙事地图、3×5 距离站位矩阵、按分类筛选的实时缩略图素材库、游戏 UI 皮肤实时预览面板，以及外部修改热重载。
+  - **Windows / macOS 双平台原生工作台完全对齐**：Windows 11 DWM Acrylic/Mica 与 macOS AppKit `NSVisualEffectView` 原生毛玻璃双外观工作台；内置启动欢迎页（新建空白项目 / 打开项目 / 历史与示例工程列表）、可缩放/平移/全屏的贝塞尔叙事地图、3×5 距离站位矩阵、按分类筛选的实时缩略图素材库、多语言剧本译文编辑器、游戏 UI 皮肤实时预览面板，以及外部修改热重载。
+  - **macOS 安装包**：可在 [GitHub Releases (`v0.1.0-mac`)](https://github.com/GGG1235/avg-studio/releases/tag/v0.1.0-mac) 直接下载 `AVG-Studio-macOS-arm64.dmg`（9.1 MB 自包含 `AVG Studio.app`）。
   - 内置标准 stdio `avg-mcp-server`（JSON-RPC 2.0，9 项工具 + 2 项资源），支持 Claude Desktop / Cursor / Codex / Antigravity 直接读写剧本并一键复制配置。
 
 ## 架构文档与 AI 协作入口
@@ -54,7 +55,7 @@
 - `sdk/avg-sdk.d.ts`：面向社区扩展作者的公开 TypeScript SDK 类型契约
 - `extensions/builtin-default-shell/`：官方内置 11 槽位 × 4 主题默认游戏 UI 扩展清单
 - `apps/studio-win/`：Windows 原生工作台外壳（C# 13 / .NET 9 WPF，DWM Acrylic/Mica 无边框毛玻璃、项目启动台、分类素材库、可缩放叙事地图）
-- `apps/studio-mac/`：macOS 原生工作台外壳（Swift 6 / SwiftUI + AppKit，`CAMetalLayer` 舞台宿主）
+- `apps/studio-mac/`：macOS 原生工作台外壳（Swift 6 / SwiftUI + AppKit `NSVisualEffectView` 毛玻璃、`CAMetalLayer` 舞台宿主，与 Windows 版全功能对齐）
 
 ## 快速构建与运行
 
@@ -74,9 +75,10 @@ cargo build --release -p avg-player-desktop
 .\target\release\avg-player-desktop.exe --project .\examples\white-night-lighthouse
 ```
 
-macOS 环境编译 Swift 6 原生壳：
+macOS 环境编译与运行 Swift 6 原生壳（Release）：
 
 ```bash
-cargo build -p avg-ffi
-swift build --package-path apps/studio-mac
+cargo build --release -p avg-ffi -p avg-player-desktop -p avg-mcp-server
+swift build -c release --package-path apps/studio-mac
+./apps/studio-mac/.build/release/StudioMac
 ```
