@@ -51,20 +51,30 @@ public sealed record FragmentTabItem(string FragmentId, string Name, bool IsActi
 public sealed record RecentProjectItem(string Name, string FilePath, string LastOpenedLabel);
 
 /// <summary>
-/// 检查器中可零代码直接编辑的单条分支选项（选项文字 + 目标跳转片段）。
+/// 检查器中可零代码直接编辑的单条分支选项（选项文字 + 目标跳转片段 + 保留既有条件标志）。
 /// </summary>
 public sealed class EditableBranchOption : INotifyPropertyChanged
 {
     private string _label;
     private string _targetFragmentId;
 
-    public EditableBranchOption(string label, string targetFragmentId)
+    public EditableBranchOption(
+        string label,
+        string targetFragmentId,
+        string? visibleIfFlag = null,
+        string? requiredFlag = null)
     {
         _label = label;
         _targetFragmentId = targetFragmentId;
+        VisibleIfFlag = visibleIfFlag;
+        RequiredFlag = requiredFlag;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string? VisibleIfFlag { get; }
+
+    public string? RequiredFlag { get; }
 
     public string Label
     {
@@ -748,6 +758,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                 {
                     label = o.Label,
                     target_fragment_id = o.TargetFragmentId,
+                    visible_if_flag = o.VisibleIfFlag,
+                    required_flag = o.RequiredFlag,
                 }).ToArray()
             },
             "particle" => new
@@ -1025,7 +1037,9 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                         {
                             string lbl = opt.GetProperty("label").GetString() ?? "Option";
                             string tgt = opt.GetProperty("target_fragment_id").GetString() ?? _activeFragmentId;
-                            EditableBranchOptions.Add(new EditableBranchOption(lbl, tgt));
+                            string? visFlag = TryString(opt, "visible_if_flag");
+                            string? reqFlag = TryString(opt, "required_flag");
+                            EditableBranchOptions.Add(new EditableBranchOption(lbl, tgt, visFlag, reqFlag));
                         }
                         return;
                     }
@@ -1744,18 +1758,32 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             rawText = translated;
         }
 
-        string primary = rawText
-            ?? TryString(blk, "background_uri")
-            ?? TryString(blk, "portrait_uri")
-            ?? TryString(blk, "audio_uri")
-            ?? TryString(blk, "variable_key")
-            ?? TryString(blk, "name")
-            ?? id;
+        string primary = kind switch
+        {
+            "particle" => TryString(blk, "preset") ?? "snow",
+            "switchDialogueStyle" => TryString(blk, "style") ?? "bottom_adv",
+            "callFragment" => TryString(blk, "target_fragment_id") ?? _activeFragmentId,
+            "setVar" => blk.TryGetProperty("value", out JsonElement valEl)
+                ? (valEl.ValueKind == JsonValueKind.String ? valEl.GetString() ?? string.Empty : valEl.GetRawText())
+                : "true",
+            _ => rawText
+                ?? TryString(blk, "background_uri")
+                ?? TryString(blk, "portrait_uri")
+                ?? TryString(blk, "audio_uri")
+                ?? TryString(blk, "variable_key")
+                ?? TryString(blk, "name")
+                ?? id,
+        };
 
-        string secondary = TryString(blk, "speaker")
-            ?? TryString(blk, "scene_id")
-            ?? TryString(blk, "character_id")
-            ?? string.Empty;
+        string secondary = kind switch
+        {
+            "setVar" => TryString(blk, "variable_key") ?? string.Empty,
+            "sound" => TryString(blk, "channel") ?? "bgm",
+            _ => TryString(blk, "speaker")
+                ?? TryString(blk, "scene_id")
+                ?? TryString(blk, "character_id")
+                ?? string.Empty,
+        };
 
         string avatarInitial = !string.IsNullOrWhiteSpace(secondary)
             ? secondary.Trim()[..1].ToUpperInvariant()

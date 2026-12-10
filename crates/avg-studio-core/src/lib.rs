@@ -229,14 +229,15 @@ impl StudioCore {
                         fragment_id: name,
                     });
                 };
-                let next_idx = chapter.fragments.len() + 1;
-                let mut new_id = FragmentId(format!("frag_{next_idx:02}"));
+                let mut counter = chapter.fragments.len() + 1;
+                let mut new_id = FragmentId(format!("frag_{counter:02}"));
                 while chapter.fragments.iter().any(|f| f.id == new_id) {
-                    new_id = FragmentId(format!("frag_{}", chapter.fragments.len() + next_idx + 1));
+                    counter += 1;
+                    new_id = FragmentId(format!("frag_{counter:02}"));
                 }
                 let trimmed = name.trim();
                 let frag_name = if trimmed.is_empty() {
-                    format!("route_{next_idx:02}")
+                    format!("route_{counter:02}")
                 } else {
                     trimmed.to_owned()
                 };
