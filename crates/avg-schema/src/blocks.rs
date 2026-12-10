@@ -119,6 +119,7 @@ pub enum EasingCurve {
 
 /// 虚拟摄像机 22 项 WGSL 后处理滤镜参数集（默认值严格对应视觉恒等变换）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CameraFilterParams {
     pub vignette: f32,
     pub exposure: f32,

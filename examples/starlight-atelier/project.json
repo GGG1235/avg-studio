@@ -1,0 +1,278 @@
+{
+  "id": "starlight-atelier",
+  "name": "星穹画室 / Starlight Atelier",
+  "resolution": {
+    "width": 1280,
+    "height": 720
+  },
+  "active_theme": "modern-minimal",
+  "steam": {
+    "enabled": true,
+    "app_id": 480,
+    "cloud_saves": true,
+    "overlay_auto_pause": true,
+    "screenshots": true
+  },
+  "initial_variables": {
+    "trust_sora": 1,
+    "sketchbook_ready": false
+  },
+  "system_bindings": {},
+  "action_bindings": {},
+  "chapters": [
+    {
+      "id": "ch_01_atelier",
+      "name": "序章：黄昏的星穹画室",
+      "fragments": [
+        {
+          "id": "frag_main",
+          "name": "main",
+          "blocks": [
+            {
+              "type": "comment",
+              "id": "blk_note",
+              "note": "覆盖场景转场、浮字标题、三轨音频、粒子、宽银幕黑边、镜头滤镜、子片段调用、变量条件与双分支结局"
+            },
+            {
+              "type": "scene",
+              "id": "blk_scene_atelier",
+              "scene_id": "atelier_dusk",
+              "background_uri": "assets/bg/atelier_dusk.png",
+              "transition": { "mode": "dissolve" },
+              "transition_ms": 600
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_sunset",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_sunset.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_chime",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_chime.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "particle",
+              "id": "blk_particle_dust",
+              "enabled": true,
+              "preset": "dust_motes",
+              "intensity": 0.55
+            },
+            {
+              "type": "floatingText",
+              "id": "blk_title_banner",
+              "text": "序章 · 黄昏的星穹画室",
+              "x_percent": 50.0,
+              "y_percent": 14.0,
+              "duration_ms": 2000
+            },
+            {
+              "type": "portraitStyleRule",
+              "id": "blk_focus_rule",
+              "highlight_active_speaker": true,
+              "inactive_dim_factor": 0.65
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_sora_enter",
+              "character_id": "sora",
+              "portrait_uri": "assets/characters/sora_calm.png",
+              "anchor": "center",
+              "x_percent": 50.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_01",
+              "speaker": "sora",
+              "portrait_id": "sora",
+              "text": "你终于来了。夕阳把画室的星图都染成金色了呢。（左键或空格继续）",
+              "voice_uri": "assets/audio/voice_sora.wav"
+            },
+            {
+              "type": "camera",
+              "id": "blk_cam_warm",
+              "offset_x": 0.0,
+              "offset_y": 0.0,
+              "zoom": 1.08,
+              "filters": {
+                "vignette": 0.28,
+                "bloom": 0.25,
+                "saturation": 1.15,
+                "temperature": 0.18
+              },
+              "easing": "ease_out",
+              "duration_ms": 500
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_02",
+              "speaker": "sora",
+              "portrait_id": "sora",
+              "text": "今晚天文台有猎户座流星雨的预报。要带好素描本一起上去吗？",
+              "voice_uri": "assets/audio/voice_sora.wav"
+            },
+            {
+              "type": "branch",
+              "id": "blk_branch_prep",
+              "prompt": "出发前的选择",
+              "options": [
+                {
+                  "label": "带上星图和素描本，准备画下流星雨",
+                  "target_fragment_id": "frag_pack_sketchbook"
+                },
+                {
+                  "label": "两手空空直接上天文台吹吹晚风",
+                  "target_fragment_id": "frag_observatory"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "frag_pack_sketchbook",
+          "name": "pack_sketchbook",
+          "blocks": [
+            {
+              "type": "setVar",
+              "id": "blk_set_sketchbook",
+              "variable_key": "sketchbook_ready",
+              "value": true,
+              "persistent_global": false
+            },
+            {
+              "type": "sound",
+              "id": "blk_se_sparkle_prep",
+              "channel": "se",
+              "audio_uri": "assets/audio/sfx_sparkle.wav",
+              "loop_playback": false
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_sora_happy_1",
+              "character_id": "sora",
+              "portrait_uri": "assets/characters/sora_happy.png",
+              "anchor": "bottom_center",
+              "x_percent": 68.0,
+              "y_percent": 62.0,
+              "scale": 1.18
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_dlg_prep",
+              "speaker": "sora",
+              "portrait_id": "sora",
+              "text": "太好了！我也把颜料盒放进背包里了，走吧！",
+              "voice_uri": "assets/audio/voice_sora.wav"
+            },
+            {
+              "type": "callFragment",
+              "id": "blk_call_obs",
+              "target_fragment_id": "frag_observatory"
+            }
+          ]
+        },
+        {
+          "id": "frag_observatory",
+          "name": "observatory",
+          "blocks": [
+            {
+              "type": "resetCamera",
+              "id": "blk_cam_reset",
+              "duration_ms": 400
+            },
+            {
+              "type": "curtain",
+              "id": "blk_curtain_cinema",
+              "closed": true,
+              "mode": "cinematic_letterbox",
+              "color_hex": "#05070D",
+              "duration_ms": 500
+            },
+            {
+              "type": "switchDialogueStyle",
+              "id": "blk_style_cinema",
+              "style": "cinematic_centered"
+            },
+            {
+              "type": "scene",
+              "id": "blk_scene_obs",
+              "scene_id": "observatory_night",
+              "background_uri": "assets/bg/observatory_night.png",
+              "transition": { "mode": "iris_circle" },
+              "transition_ms": 700
+            },
+            {
+              "type": "sound",
+              "id": "blk_bgm_starlight",
+              "channel": "bgm",
+              "audio_uri": "assets/audio/bgm_starlight.wav",
+              "loop_playback": true
+            },
+            {
+              "type": "particle",
+              "id": "blk_particle_fireflies",
+              "enabled": true,
+              "preset": "fireflies",
+              "intensity": 0.8
+            },
+            {
+              "type": "characterStage",
+              "id": "blk_sora_obs",
+              "character_id": "sora",
+              "portrait_uri": "assets/characters/sora_happy.png",
+              "anchor": "center",
+              "x_percent": 32.0,
+              "y_percent": 58.0,
+              "scale": 1.0
+            },
+            {
+              "type": "if",
+              "id": "blk_if_sketchbook",
+              "variable_key": "sketchbook_ready",
+              "op": "eq",
+              "expected": true,
+              "then_blocks": [
+                {
+                  "type": "sound",
+                  "id": "blk_se_true_end",
+                  "channel": "se",
+                  "audio_uri": "assets/audio/sfx_sparkle.wav",
+                  "loop_playback": false
+                },
+                {
+                  "type": "dialogue",
+                  "id": "blk_dlg_true_end",
+                  "speaker": "sora",
+                  "portrait_id": "sora",
+                  "text": "【真结局 · 星空绘卷】快看那道流星！我们一起把它画进画册的第一页吧！",
+                  "voice_uri": "assets/audio/voice_sora.wav"
+                }
+              ],
+              "else_blocks": [
+                {
+                  "type": "dialogue",
+                  "id": "blk_dlg_normal_end",
+                  "speaker": "sora",
+                  "portrait_id": "sora",
+                  "text": "【日常结局 · 晚风约定】虽然没带画本，但这样一起数星星的夜晚也很棒呢。",
+                  "voice_uri": "assets/audio/voice_sora.wav"
+                }
+              ]
+            },
+            {
+              "type": "narration",
+              "id": "blk_end_narration",
+              "text": "——《星穹画室》演示完毕（左键点击可重头再玩，滚轮上滑可回退，F5/F9 可快存快读）——"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

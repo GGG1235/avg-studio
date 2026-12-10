@@ -101,3 +101,73 @@ fn showcase_galgame_packs_into_avgpak_and_streams_real_png_and_wav_end_to_end() 
 
     let _ = fs::remove_file(&pak_path);
 }
+
+#[test]
+fn starlight_atelier_covers_full_editor_features_and_both_conditional_endings() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("locate workspace root")
+        .to_path_buf();
+    let atelier_dir = workspace_root.join("examples").join("starlight-atelier");
+
+    let raw_json =
+        fs::read_to_string(atelier_dir.join("project.json")).expect("read starlight atelier json");
+    let project = parse_project_json(&raw_json).expect("parse starlight atelier json");
+    let audit = audit_project_performance(&project, Some(&atelier_dir));
+    assert!(audit.within_vram_sla);
+    assert!(
+        audit.missing_assets.is_empty(),
+        "missing assets: {:?}",
+        audit.missing_assets
+    );
+
+    // 路径 A：带上素描本 -> SetVar(true) -> CallFragment -> If 走真结局
+    let shared = Arc::new(project);
+    let mut vm_true = StoryVm::new(Arc::clone(&shared));
+    let _ = vm_true.step(); // blk_dlg_01
+    assert!(vm_true.stage().pending_sfx_uri.is_some());
+    assert!(vm_true.stage().pending_voice_uri.is_some());
+    assert!(!vm_true.stage().floating_texts.is_empty());
+    let _ = vm_true.step(); // blk_dlg_02
+    assert!((vm_true.stage().camera_zoom - 1.08).abs() < 0.01);
+    let _ = vm_true.step(); // blk_branch_prep
+    assert_eq!(vm_true.stage().active_choices.len(), 2);
+
+    let _ = vm_true.choose_branch(0).expect("choose branch 0");
+    let _ = vm_true.step(); // 进入 frag_observatory -> If 真结局
+    let line_true = vm_true
+        .stage()
+        .dialogue
+        .as_ref()
+        .map(|d| d.text.as_str())
+        .unwrap_or("");
+    assert!(line_true.contains("真结局"), "got: {line_true}");
+
+    // 路径 B：两手空空 -> If 走日常结局
+    let mut vm_norm = StoryVm::new(Arc::clone(&shared));
+    for _ in 0..3 {
+        let _ = vm_norm.step();
+    }
+    let _ = vm_norm.choose_branch(1).expect("choose branch 1");
+    let line_norm = vm_norm
+        .stage()
+        .dialogue
+        .as_ref()
+        .map(|d| d.text.as_str())
+        .unwrap_or("");
+    assert!(line_norm.contains("日常结局"), "got: {line_norm}");
+
+    // 验证全特性画面（含浮字标题、宽银幕黑边、萤火虫粒子、真实背景与透明立绘）无头 GPU 渲染正常
+    if let Ok(mut renderer) = StageGpuRenderer::new_headless(320, 180) {
+        for rel in [
+            "assets/bg/observatory_night.png",
+            "assets/characters/sora_happy.png",
+        ] {
+            let bytes = fs::read(atelier_dir.join(rel)).expect("read atelier asset");
+            renderer.upload_image_bytes(rel, &bytes).expect("upload");
+        }
+        let rgba = renderer.render_headless_rgba(vm_true.stage());
+        assert_eq!(rgba.len(), 320 * 180 * 4);
+    }
+}

@@ -84,6 +84,12 @@ pub struct StageState {
     pub mouse_norm_offset: [f32; 2],
     pub active_transition: Option<(TransitionKind, f32)>,
     pub active_bgm_uri: Option<String>,
+    #[serde(default)]
+    pub pending_sfx_uri: Option<String>,
+    #[serde(default)]
+    pub pending_voice_uri: Option<String>,
+    #[serde(default)]
+    pub audio_cue_seq: u64,
     pub active_video_uri: Option<String>,
     pub portraits: Vec<StagePortrait>,
     pub speaker_focus_rule: Option<(bool, f32)>,
@@ -121,6 +127,9 @@ impl StageState {
             mouse_norm_offset: [0.0, 0.0],
             active_transition: None,
             active_bgm_uri: None,
+            pending_sfx_uri: None,
+            pending_voice_uri: None,
+            audio_cue_seq: 0,
             active_video_uri: None,
             portraits: Vec::with_capacity(INITIAL_PORTRAIT_CAPACITY),
             speaker_focus_rule: None,
@@ -147,6 +156,9 @@ impl StageState {
         self.mouse_parallax_amplitude = 0.0;
         self.active_transition = None;
         self.active_bgm_uri = None;
+        self.pending_sfx_uri = None;
+        self.pending_voice_uri = None;
+        self.audio_cue_seq = 0;
         self.active_video_uri = None;
         self.portraits.clear();
         self.speaker_focus_rule = None;

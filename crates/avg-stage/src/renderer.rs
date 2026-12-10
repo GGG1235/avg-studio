@@ -579,6 +579,39 @@ impl StageGpuRenderer {
             }
         }
 
+        // 4.5 画面漂浮文字演出（章节标题、地点字幕等）
+        for ft in &state.floating_texts {
+            let fx = (ft.x_percent / 100.0) * w - 180.0;
+            let fy = (ft.y_percent / 100.0) * h - 22.0;
+            self.push_quad(
+                [fx.max(12.0), fy.max(12.0), 360.0, 44.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.08, 0.09, 0.13, 0.78],
+                0.0,
+            );
+            self.typography.shape_ephemeral_into(
+                &ft.text,
+                (fx + 18.0).max(24.0),
+                (fy + 8.0).max(18.0),
+                324,
+                &mut self.ephemeral_glyphs_scratch,
+            );
+            let glyph_start = self.instance_scratch.len() as u32;
+            for &g in &self.ephemeral_glyphs_scratch {
+                if self.instance_scratch.len() >= MAX_STAGE_QUADS {
+                    break;
+                }
+                self.instance_scratch.push(QuadInstance {
+                    rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
+                    uv_rect: [g.u0, g.v0, g.u_width, g.v_height],
+                    color: [0.98, 0.96, 0.90, 1.0],
+                    mode: 1.0,
+                });
+            }
+            let glyph_end = self.instance_scratch.len() as u32;
+            self.record_atlas_range(glyph_start, glyph_end);
+        }
+
         // 5. Visual UI 主题化对话框（仅在非演出段锁定隐藏态时显示）与 `cosmic-text` 字形图集
         let hide_hud = state
             .active_performance

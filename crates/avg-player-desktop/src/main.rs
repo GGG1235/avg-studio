@@ -47,6 +47,7 @@ struct DesktopPlayerApp {
     vm: StoryVm,
     media: MediaSource,
     audio: DesktopAudioPlayer,
+    last_audio_cue_seq: u64,
     failed_media_uris: HashSet<String>,
     save_dir: PathBuf,
     cursor_pos: [f32; 2],
@@ -65,6 +66,7 @@ impl DesktopPlayerApp {
             vm,
             media,
             audio: DesktopAudioPlayer::open_or_silent(),
+            last_audio_cue_seq: 0,
             failed_media_uris: HashSet::new(),
             save_dir,
             cursor_pos: [0.0, 0.0],
@@ -140,22 +142,43 @@ impl DesktopPlayerApp {
     }
 
     fn sync_audio_state(&mut self) {
-        match self.vm.stage().active_bgm_uri.as_deref() {
+        let stage = self.vm.stage();
+        let bgm_uri = stage.active_bgm_uri.as_deref();
+        let cue_seq = stage.audio_cue_seq;
+        let sfx_uri = stage.pending_sfx_uri.as_deref();
+        let voice_uri = stage.pending_voice_uri.as_deref();
+
+        match bgm_uri {
             Some(uri) => {
-                if self.audio.active_bgm_uri().as_deref() == Some(uri)
-                    || self.failed_media_uris.contains(uri)
+                if self.audio.active_bgm_uri().as_deref() != Some(uri)
+                    && !self.failed_media_uris.contains(uri)
                 {
-                    return;
-                }
-                if let Some(bytes) = self.media.read_asset(uri) {
-                    if self.audio.play_bgm_bytes(uri, &bytes, None).is_err() {
+                    if let Some(bytes) = self.media.read_asset(uri) {
+                        if self.audio.play_bgm_bytes(uri, &bytes, None).is_err() {
+                            self.failed_media_uris.insert(uri.to_owned());
+                        }
+                    } else {
                         self.failed_media_uris.insert(uri.to_owned());
                     }
-                } else {
-                    self.failed_media_uris.insert(uri.to_owned());
                 }
             }
             None => self.audio.stop_bgm(),
+        }
+
+        if cue_seq != self.last_audio_cue_seq {
+            self.last_audio_cue_seq = cue_seq;
+            if let Some(uri) = sfx_uri
+                && !self.failed_media_uris.contains(uri)
+                && let Some(bytes) = self.media.read_asset(uri)
+            {
+                let _ = self.audio.play_sfx_bytes(&bytes);
+            }
+            if let Some(uri) = voice_uri
+                && !self.failed_media_uris.contains(uri)
+                && let Some(bytes) = self.media.read_asset(uri)
+            {
+                let _ = self.audio.play_voice_bytes(&bytes);
+            }
         }
     }
 
@@ -258,6 +281,10 @@ impl ApplicationHandler for DesktopPlayerApp {
                 self.sync_stage_media();
                 if let Some(gpu) = &mut self.renderer {
                     let _ = gpu.render_surface_frame(self.vm.stage());
+                }
+                // 当环境粒子（萤火虫/飘雪/樱花）开启时维持连续帧动画刷新
+                if self.vm.stage().active_particles.is_some() {
+                    self.request_redraw();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {

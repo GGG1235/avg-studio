@@ -89,21 +89,28 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// 若仓库示例工程 `examples/showcase-galgame/project.json` 存在则自动打开，令首次启动即呈现真实立绘与场景。
+    /// 若仓库示例工程 `examples/starlight-atelier/project.json` 存在则自动打开，令首次启动即呈现完整动画风 CG 与立绘。
     /// </summary>
     private void TryAutoLoadBundledShowcase()
     {
         string? dir = AppContext.BaseDirectory;
         for (int depth = 0; depth < 7 && !string.IsNullOrEmpty(dir); depth++)
         {
-            string candidate = System.IO.Path.Combine(dir, "examples", "showcase-galgame", "project.json");
-            if (System.IO.File.Exists(candidate))
+            string atelier = Path.Combine(dir, "examples", "starlight-atelier", "project.json");
+            if (File.Exists(atelier))
             {
-                _currentProjectFilePath = candidate;
-                DispatchAndRefresh(new { cmd = "open_project_file", path = candidate }, reloadList: false);
+                _currentProjectFilePath = atelier;
+                DispatchAndRefresh(new { cmd = "open_project_file", path = atelier }, reloadList: false);
                 return;
             }
-            dir = System.IO.Directory.GetParent(dir)?.FullName;
+            string fallback = Path.Combine(dir, "examples", "showcase-galgame", "project.json");
+            if (File.Exists(fallback))
+            {
+                _currentProjectFilePath = fallback;
+                DispatchAndRefresh(new { cmd = "open_project_file", path = fallback }, reloadList: false);
+                return;
+            }
+            dir = Directory.GetParent(dir)?.FullName;
         }
     }
 

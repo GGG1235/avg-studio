@@ -397,11 +397,21 @@ impl StoryVm {
     fn execute_single_block(&mut self, block: &StoryBlock) -> Option<VmStepOutcome> {
         match block {
             StoryBlock::Dialogue {
-                id, speaker, text, ..
+                id,
+                speaker,
+                text,
+                voice_uri,
+                ..
             } => {
                 self.stage
                     .set_dialogue_line(Some(speaker.clone()), text.clone());
                 self.stage.reveal_all_glyphs();
+                if let Some(v_uri) = voice_uri
+                    && !v_uri.is_empty()
+                {
+                    self.stage.pending_voice_uri = Some(v_uri.clone());
+                    self.stage.audio_cue_seq = self.stage.audio_cue_seq.wrapping_add(1);
+                }
                 Some(VmStepOutcome::WaitingForAdvance {
                     block_id: id.clone(),
                 })
@@ -545,8 +555,18 @@ impl StoryVm {
             StoryBlock::Sound {
                 channel, audio_uri, ..
             } => {
-                if *channel == AudioChannel::Bgm {
-                    self.stage.active_bgm_uri = Some(audio_uri.clone());
+                match channel {
+                    AudioChannel::Bgm | AudioChannel::Ambience => {
+                        self.stage.active_bgm_uri = Some(audio_uri.clone());
+                    }
+                    AudioChannel::Se => {
+                        self.stage.pending_sfx_uri = Some(audio_uri.clone());
+                        self.stage.audio_cue_seq = self.stage.audio_cue_seq.wrapping_add(1);
+                    }
+                    AudioChannel::Voice => {
+                        self.stage.pending_voice_uri = Some(audio_uri.clone());
+                        self.stage.audio_cue_seq = self.stage.audio_cue_seq.wrapping_add(1);
+                    }
                 }
                 None
             }
