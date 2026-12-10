@@ -649,6 +649,7 @@ impl StoryVm {
                     .project
                     .resolve_localized_text(&self.active_locale, &id.0, text)
                     .to_owned();
+                self.stage.floating_texts.clear();
                 self.stage.floating_texts.push(ActiveFloatingText {
                     text: localized,
                     x_percent: *x_percent,
@@ -670,6 +671,7 @@ impl StoryVm {
                 transition_ms,
                 ..
             } => {
+                self.stage.floating_texts.clear();
                 self.stage.background_scene_id = Some(scene_id.clone());
                 let lower_uri = background_uri.to_ascii_lowercase();
                 if lower_uri.ends_with(".glb") || lower_uri.ends_with(".gltf") {

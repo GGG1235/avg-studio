@@ -101,6 +101,7 @@ struct DesktopPlayerApp {
     save_load_is_save: bool,
     typewriter_start: Instant,
     typewriter_active: bool,
+    last_perf_tick: Instant,
     settings: PlayerSettings,
     last_auto_tick: Instant,
     window: Option<Arc<Window>>,
@@ -157,6 +158,7 @@ impl DesktopPlayerApp {
             save_load_is_save: false,
             typewriter_start: Instant::now(),
             typewriter_active: false,
+            last_perf_tick: Instant::now(),
             settings,
             last_auto_tick: Instant::now(),
             window: None,
@@ -716,7 +718,13 @@ impl DesktopPlayerApp {
             self.auto_play = false;
             self.skip_read = false;
             self.reset_typewriter_for_current_dialogue(true);
-        } else if matches!(outcome, VmStepOutcome::Finished) {
+        } else if matches!(outcome, VmStepOutcome::PlayingPerformance { .. }) {
+            self.last_perf_tick = Instant::now();
+            self.typewriter_active = false;
+        } else if matches!(
+            outcome,
+            VmStepOutcome::Finished | VmStepOutcome::ReturnedToTitle
+        ) {
             self.return_to_title_screen();
             return;
         } else {
@@ -1066,6 +1074,20 @@ impl ApplicationHandler for DesktopPlayerApp {
             || self.settings_open
         {
             event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+
+        if self.vm.stage().active_performance.is_some() {
+            let now = Instant::now();
+            let dt_ms = now.duration_since(self.last_perf_tick).as_millis().min(100) as u32;
+            self.last_perf_tick = now;
+            if dt_ms > 0 && !self.vm.tick_performance(dt_ms) {
+                self.advance_story_or_restart();
+                return;
+            }
+            self.sync_stage_media();
+            self.request_redraw();
+            event_loop.set_control_flow(ControlFlow::WaitUntil(now + TYPEWRITER_FRAME_INTERVAL));
             return;
         }
 
