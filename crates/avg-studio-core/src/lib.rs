@@ -70,6 +70,12 @@ enum UndoAction {
     SetTheme {
         previous_theme: VisualUiThemeId,
     },
+    MoveBlock {
+        chapter_id: ChapterId,
+        fragment_id: FragmentId,
+        from_index: usize,
+        to_index: usize,
+    },
 }
 
 /// 无头 Studio 核心状态机。
@@ -396,6 +402,66 @@ impl StudioCore {
                     chapter_id,
                     fragment_id,
                     block: updated_block,
+                }
+            }
+            EditorCommand::MoveBlock {
+                chapter_id,
+                fragment_id,
+                block_id,
+                delta,
+            } => {
+                let fragment = self.find_fragment_mut(&chapter_id, &fragment_id)?;
+                let current_idx = fragment
+                    .blocks
+                    .iter()
+                    .position(|b| b.id() == &block_id)
+                    .ok_or_else(|| StudioError::BlockNotFound {
+                        block_id: block_id.0.clone(),
+                    })?;
+                let max_idx = fragment.blocks.len().saturating_sub(1);
+                let target_idx =
+                    (current_idx as i64 + i64::from(delta)).clamp(0, max_idx as i64) as usize;
+                let moved = fragment.blocks.remove(current_idx);
+                fragment.blocks.insert(target_idx, moved.clone());
+                if current_idx != target_idx {
+                    self.undo_stack.push(UndoAction::MoveBlock {
+                        chapter_id: chapter_id.clone(),
+                        fragment_id: fragment_id.clone(),
+                        from_index: current_idx,
+                        to_index: target_idx,
+                    });
+                    self.redo_stack.clear();
+                }
+                self.revision += 1;
+                StudioDeltaKind::BlockReplaced {
+                    chapter_id,
+                    fragment_id,
+                    block: moved,
+                }
+            }
+            EditorCommand::SetPreviewCameraFilter {
+                zoom,
+                vignette,
+                bloom,
+                saturation,
+                temperature,
+            } => {
+                let vm = self
+                    .preview_vm
+                    .get_or_insert_with(|| StoryVm::new(Arc::new(self.project.clone())));
+                let stage_mut = vm.stage_mut();
+                stage_mut.camera_zoom = zoom.clamp(0.5, 2.0);
+                stage_mut.camera_filters.vignette = vignette.clamp(0.0, 1.0);
+                stage_mut.camera_filters.bloom = bloom.clamp(0.0, 1.0);
+                stage_mut.camera_filters.saturation = saturation.clamp(0.0, 2.0);
+                stage_mut.camera_filters.temperature = temperature.clamp(-1.0, 1.0);
+                let stage = Box::new(stage_mut.clone());
+                let rollback_depth = vm.rollback_len();
+                self.revision += 1;
+                StudioDeltaKind::PreviewUpdated {
+                    stage,
+                    outcome: None,
+                    rollback_depth,
                 }
             }
             EditorCommand::StartPreviewFromStart => {
@@ -793,6 +859,29 @@ impl StudioCore {
                     },
                     StudioDeltaKind::ThemeChanged {
                         theme: previous_theme,
+                    },
+                ))
+            }
+            UndoAction::MoveBlock {
+                chapter_id,
+                fragment_id,
+                from_index,
+                to_index,
+            } => {
+                let fragment = self.find_fragment_mut(&chapter_id, &fragment_id)?;
+                let moved = fragment.blocks.remove(to_index);
+                fragment.blocks.insert(from_index, moved.clone());
+                Ok((
+                    UndoAction::MoveBlock {
+                        chapter_id: chapter_id.clone(),
+                        fragment_id: fragment_id.clone(),
+                        from_index: to_index,
+                        to_index: from_index,
+                    },
+                    StudioDeltaKind::BlockReplaced {
+                        chapter_id,
+                        fragment_id,
+                        block: moved,
                     },
                 ))
             }

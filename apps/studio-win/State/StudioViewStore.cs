@@ -1,12 +1,14 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json;
+using System.Windows.Media;
 using AvgStudio.Win.Interop;
 
 namespace AvgStudio.Win.State;
 
 /// <summary>
-/// 列表中单条指令积木的轻量只读视图项。
+/// 列表中单条指令积木的轻量只读视图项（含行号、分类强调色与角色首字徽标）。
 /// </summary>
 public sealed record BlockListItem(
     string IndexLabel,
@@ -16,7 +18,24 @@ public sealed record BlockListItem(
     string DisplayTitle,
     string PrimaryText,
     string SecondaryText,
-    string AccentHex);
+    string AccentHex,
+    string AvatarInitial);
+
+/// <summary>
+/// 叙事流程图画布中的单个可视化节点卡片数据。
+/// </summary>
+public sealed record FlowNodeCard(
+    string FragmentId,
+    string Name,
+    double X,
+    double Y,
+    string BlockBadge,
+    bool IsEntry);
+
+/// <summary>
+/// 叙事流程图节点之间的平滑贝塞尔连线几何数据。
+/// </summary>
+public sealed record FlowEdgeCurve(Geometry PathGeometry);
 
 /// <summary>
 /// Windows 原生壳视图状态仓库：驱动 M2 全量 28 种积木、4 套 11 槽位主题、叙事流程图静态诊断与九宫格智能检查器。
@@ -34,6 +53,11 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private string _onStageSummary = "-";
     private string _activeChapterId = "ch-01";
     private string _activeFragmentId = "frag-main";
+    private double _previewZoom = 1.0;
+    private double _previewVignette;
+    private double _previewBloom;
+    private double _previewSaturation = 1.0;
+    private double _previewTemperature;
     private long? _latestSnapshotId;
     private string _statusBanner = string.Empty;
 
@@ -68,6 +92,10 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     public ObservableCollection<BlockListItem> Blocks { get; } = [];
 
     public ObservableCollection<string> FlowGraphItems { get; } = [];
+
+    public ObservableCollection<FlowNodeCard> FlowNodes { get; } = [];
+
+    public ObservableCollection<FlowEdgeCurve> FlowEdges { get; } = [];
 
     public ObservableCollection<string> SpeakerSuggestions { get; } = [];
 
@@ -358,6 +386,118 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public double PreviewZoom
+    {
+        get => _previewZoom;
+        set
+        {
+            _previewZoom = value;
+            Notify(nameof(PreviewZoom));
+            ApplyLiveCameraFilters();
+        }
+    }
+
+    public double PreviewVignette
+    {
+        get => _previewVignette;
+        set
+        {
+            _previewVignette = value;
+            Notify(nameof(PreviewVignette));
+            ApplyLiveCameraFilters();
+        }
+    }
+
+    public double PreviewBloom
+    {
+        get => _previewBloom;
+        set
+        {
+            _previewBloom = value;
+            Notify(nameof(PreviewBloom));
+            ApplyLiveCameraFilters();
+        }
+    }
+
+    public double PreviewSaturation
+    {
+        get => _previewSaturation;
+        set
+        {
+            _previewSaturation = value;
+            Notify(nameof(PreviewSaturation));
+            ApplyLiveCameraFilters();
+        }
+    }
+
+    public double PreviewTemperature
+    {
+        get => _previewTemperature;
+        set
+        {
+            _previewTemperature = value;
+            Notify(nameof(PreviewTemperature));
+            ApplyLiveCameraFilters();
+        }
+    }
+
+    public void ResetPreviewFilters()
+    {
+        _previewZoom = 1.0;
+        _previewVignette = 0.0;
+        _previewBloom = 0.0;
+        _previewSaturation = 1.0;
+        _previewTemperature = 0.0;
+        Notify(nameof(PreviewZoom));
+        Notify(nameof(PreviewVignette));
+        Notify(nameof(PreviewBloom));
+        Notify(nameof(PreviewSaturation));
+        Notify(nameof(PreviewTemperature));
+        ApplyLiveCameraFilters();
+    }
+
+    private void ApplyLiveCameraFilters() =>
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "set_preview_camera_filter",
+                zoom = (float)_previewZoom,
+                vignette = (float)_previewVignette,
+                bloom = (float)_previewBloom,
+                saturation = (float)_previewSaturation,
+                temperature = (float)_previewTemperature
+            },
+            reloadList: false);
+
+    public void MoveBlock(string blockId, int delta) =>
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "move_block",
+                chapter_id = _activeChapterId,
+                fragment_id = _activeFragmentId,
+                block_id = blockId,
+                delta
+            },
+            reloadList: true);
+
+    public void RemoveBlockById(string blockId)
+    {
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "remove_block",
+                chapter_id = _activeChapterId,
+                fragment_id = _activeFragmentId,
+                block_id = blockId
+            },
+            reloadList: true);
+        if (_selectedBlock?.BlockId == blockId)
+        {
+            SelectedBlock = null;
+        }
+    }
+
     public void ApplyStageMatrix(float xPercent, float yPercent, float scale)
     {
         if (_selectedBlock is null)
@@ -589,15 +729,51 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private void PopulateFlowAndAssist(JsonElement root)
     {
         FlowGraphItems.Clear();
+        FlowNodes.Clear();
+        FlowEdges.Clear();
         if (root.TryGetProperty("flow_graph", out JsonElement fg))
         {
+            Dictionary<string, (double X, double Y)> positions = [];
+            int idx = 0;
             foreach (JsonElement node in fg.GetProperty("nodes").EnumerateArray())
             {
+                string id = node.GetProperty("fragment_id").GetString() ?? $"node-{idx}";
                 string name = node.GetProperty("name").GetString() ?? string.Empty;
-                double x = node.GetProperty("x").GetDouble();
-                double y = node.GetProperty("y").GetDouble();
+                double rawX = node.GetProperty("x").GetDouble();
+                double rawY = node.GetProperty("y").GetDouble();
                 int count = node.GetProperty("block_count").GetInt32();
-                FlowGraphItems.Add($"[Node ({x:F0},{y:F0})] {name} ({count} blocks)");
+                double cx = 16.0 + rawX * 0.72;
+                double cy = 18.0 + rawY * 0.62;
+                positions[id] = (cx, cy);
+                FlowNodes.Add(new FlowNodeCard(id, name, cx, cy, $"{count}", idx == 0));
+                idx++;
+            }
+
+            if (fg.TryGetProperty("edges", out JsonElement edges))
+            {
+                foreach (JsonElement edge in edges.EnumerateArray())
+                {
+                    string from = edge.GetProperty("from_fragment_id").GetString() ?? string.Empty;
+                    string to = edge.GetProperty("to_fragment_id").GetString() ?? string.Empty;
+                    if (positions.TryGetValue(from, out (double X, double Y) p1)
+                        && positions.TryGetValue(to, out (double X, double Y) p2))
+                    {
+                        double x1 = p1.X + 128.0;
+                        double y1 = p1.Y + 28.0;
+                        double x2 = p2.X;
+                        double y2 = p2.Y + 28.0;
+                        double midX = (x1 + x2) * 0.5;
+                        string pathText = string.Format(
+                            CultureInfo.InvariantCulture,
+                            "M {0:F1},{1:F1} C {2:F1},{1:F1} {2:F1},{3:F1} {4:F1},{3:F1}",
+                            x1,
+                            y1,
+                            midX,
+                            y2,
+                            x2);
+                        FlowEdges.Add(new FlowEdgeCurve(Geometry.Parse(pathText)));
+                    }
+                }
             }
 
             foreach (JsonElement diag in fg.GetProperty("diagnostics").EnumerateArray())
@@ -692,6 +868,10 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             ?? TryString(blk, "character_id")
             ?? string.Empty;
 
+        string avatarInitial = !string.IsNullOrWhiteSpace(secondary)
+            ? secondary.Trim()[..1].ToUpperInvariant()
+            : kind[..1].ToUpperInvariant();
+
         return new BlockListItem(
             lineNumber.ToString("D2"),
             id,
@@ -700,7 +880,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             this[titleKey],
             primary,
             secondary,
-            accentHex);
+            accentHex,
+            avatarInitial);
     }
 
     private static string? TryString(JsonElement elem, string prop) =>

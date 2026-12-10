@@ -145,5 +145,15 @@
   "inspector.matrix.mid_right": "MR",
   "inspector.matrix.right": "R",
   "panel.stage.live_badge": "LIVE GPU · 16:9",
-  "panel.blocks.count_suffix": "blocks"
+  "panel.blocks.count_suffix": "blocks",
+  "tab.inspector": "Inspector",
+  "tab.filters": "Camera FX",
+  "tab.flow_map": "Flow Map",
+  "filter.zoom": "Camera Zoom",
+  "filter.vignette": "Vignette",
+  "filter.bloom": "Bloom",
+  "filter.saturation": "Saturation",
+  "filter.temperature": "Temperature",
+  "filter.reset": "Reset FX",
+  "flow.entry_badge": "Entry"
 }

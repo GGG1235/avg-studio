@@ -130,6 +130,21 @@ pub enum EditorCommand {
         y_percent: f32,
         scale: f32,
     },
+    /// 在同一剧本片段内调整指令积木顺序（支持撤销/重做）。
+    MoveBlock {
+        chapter_id: ChapterId,
+        fragment_id: FragmentId,
+        block_id: BlockId,
+        delta: i32,
+    },
+    /// 实时调节当前预览舞台的 GPU 镜头缩放与滤镜参数（用于编辑器暗黑滑块实时调色预览）。
+    SetPreviewCameraFilter {
+        zoom: f32,
+        vignette: f32,
+        bloom: f32,
+        saturation: f32,
+        temperature: f32,
+    },
     StartPreviewFromStart,
     StartPreviewAtBlock {
         block_id: BlockId,

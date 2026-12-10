@@ -217,5 +217,39 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleLocaleClick(object sender, RoutedEventArgs e) => _store.ToggleLocale();
 
+    private void OnMoveBlockUpClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string blockId })
+        {
+            _store.MoveBlock(blockId, -1);
+            e.Handled = true;
+        }
+    }
+
+    private void OnMoveBlockDownClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string blockId })
+        {
+            _store.MoveBlock(blockId, 1);
+            e.Handled = true;
+        }
+    }
+
+    private void OnDeleteBlockInlineClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string blockId })
+        {
+            _store.RemoveBlockById(blockId);
+            e.Handled = true;
+        }
+    }
+
+    private void OnResetFiltersClick(object sender, RoutedEventArgs e) => _store.ResetPreviewFilters();
+
+    private void OnMinimizeWindowClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeWindowClick(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
     private void OnExitClick(object sender, RoutedEventArgs e) => Close();
 }
