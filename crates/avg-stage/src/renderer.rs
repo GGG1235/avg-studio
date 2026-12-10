@@ -7,7 +7,7 @@ use crate::pipeline::{
     allocate_post_target, create_stage_gpu_resources,
 };
 use crate::texture_cache::{DEFAULT_VRAM_BUDGET_BYTES, GpuTextureCache, TextureCacheError};
-use crate::typography::TypographyAtlas;
+use crate::typography::{PositionedGlyph, TypographyAtlas};
 use avg_schema::{CurtainMode, DialogueStyleKind};
 use raw_window_handle::{
     AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, HandleError, HasDisplayHandle,
@@ -89,6 +89,7 @@ pub struct StageGpuRenderer {
     instance_scratch: Vec<QuadInstance>,
     draw_runs_scratch: Vec<StageDrawRun>,
     display_line_scratch: String,
+    ephemeral_glyphs_scratch: Vec<PositionedGlyph>,
 }
 
 impl StageGpuRenderer {
@@ -186,6 +187,7 @@ impl StageGpuRenderer {
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
             draw_runs_scratch: Vec::with_capacity(32),
             display_line_scratch: String::with_capacity(512),
+            ephemeral_glyphs_scratch: Vec::with_capacity(128),
         })
     }
 
@@ -253,6 +255,7 @@ impl StageGpuRenderer {
             instance_scratch: Vec::with_capacity(MAX_STAGE_QUADS),
             draw_runs_scratch: Vec::with_capacity(32),
             display_line_scratch: String::with_capacity(512),
+            ephemeral_glyphs_scratch: Vec::with_capacity(128),
         })
     }
 
@@ -590,6 +593,13 @@ impl StageGpuRenderer {
                 box_color,
                 0.0,
             );
+            // 顶部珊瑚红细高光条，增强现代视觉小说对话框层次感
+            self.push_quad(
+                [box_x, box_y, box_w, 3.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.95, 0.36, 0.40, 0.92],
+                0.0,
+            );
 
             self.display_line_scratch.clear();
             if let Some(spk) = &dlg.speaker
@@ -630,33 +640,98 @@ impl StageGpuRenderer {
             }
             let glyph_end = self.instance_scratch.len() as u32;
             self.record_atlas_range(glyph_start, glyph_end);
+        }
 
-            let (_was_cleared, uploads) = self.typography.drain_pending_uploads();
-            for item in uploads {
-                self.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.gpu.atlas_texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: item.x,
-                            y: item.y,
-                            z: 0,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &item.rgba_bytes,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(item.width * RGBA_BYTES_PER_PIXEL),
-                        rows_per_image: Some(item.height),
-                    },
-                    wgpu::Extent3d {
-                        width: item.width,
-                        height: item.height,
-                        depth_or_array_layers: 1,
-                    },
+        // 6. 交互式分支选项卡片（支持鼠标悬停珊瑚红高亮与键盘数字键 1..9 快捷提示）
+        if !hide_hud && !state.active_choices.is_empty() {
+            let rects = compute_choice_button_rects(state.active_choices.len(), w, h);
+            for (idx, (choice, rect)) in state.active_choices.iter().zip(rects.iter()).enumerate() {
+                let is_hovered = state.hovered_choice == Some(idx) && choice.enabled;
+                let bg_rgba = if !choice.enabled {
+                    [0.12, 0.13, 0.16, 0.65]
+                } else if is_hovered {
+                    [0.32, 0.14, 0.18, 0.96]
+                } else {
+                    [0.10, 0.11, 0.15, 0.90]
+                };
+                let accent_rgba = if is_hovered {
+                    [1.0, 0.42, 0.46, 1.0]
+                } else {
+                    [0.88, 0.34, 0.38, 0.85]
+                };
+                let label_rgba = if choice.enabled {
+                    [0.96, 0.97, 0.99, 1.0]
+                } else {
+                    [0.55, 0.58, 0.64, 0.85]
+                };
+
+                // 选项卡片底板 + 左侧强调色竖条
+                self.push_quad(*rect, [0.0, 0.0, 0.0, 0.0], bg_rgba, 0.0);
+                self.push_quad(
+                    [rect[0], rect[1], 5.0, rect[3]],
+                    [0.0, 0.0, 0.0, 0.0],
+                    accent_rgba,
+                    0.0,
                 );
+
+                self.display_line_scratch.clear();
+                let _ = write!(
+                    &mut self.display_line_scratch,
+                    "[{}] {}",
+                    idx + 1,
+                    choice.label
+                );
+                self.typography.shape_ephemeral_into(
+                    &self.display_line_scratch,
+                    rect[0] + 22.0,
+                    rect[1] + 10.0,
+                    (rect[2] - 36.0).max(48.0) as u32,
+                    &mut self.ephemeral_glyphs_scratch,
+                );
+
+                let glyph_start = self.instance_scratch.len() as u32;
+                for &g in &self.ephemeral_glyphs_scratch {
+                    if self.instance_scratch.len() >= MAX_STAGE_QUADS {
+                        break;
+                    }
+                    self.instance_scratch.push(QuadInstance {
+                        rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
+                        uv_rect: [g.u0, g.v0, g.u_width, g.v_height],
+                        color: label_rgba,
+                        mode: 1.0,
+                    });
+                }
+                let glyph_end = self.instance_scratch.len() as u32;
+                self.record_atlas_range(glyph_start, glyph_end);
             }
+        }
+
+        // 统一将本帧新增的全部字形（对话框 + 分支选项）上传到 GPU 持久化图集
+        let (_was_cleared, uploads) = self.typography.drain_pending_uploads();
+        for item in uploads {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.gpu.atlas_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: item.x,
+                        y: item.y,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &item.rgba_bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(item.width * RGBA_BYTES_PER_PIXEL),
+                    rows_per_image: Some(item.height),
+                },
+                wgpu::Extent3d {
+                    width: item.width,
+                    height: item.height,
+                    depth_or_array_layers: 1,
+                },
+            );
         }
 
         let uniforms = StageUniforms {
@@ -785,6 +860,23 @@ impl StageGpuRenderer {
         pass.set_bind_group(0, &self.gpu.post_target.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// 计算舞台中央分支选项按钮的物理像素矩形 `[x, y, width, height]`，供渲染器与鼠标点击命中检测共享。
+pub fn compute_choice_button_rects(option_count: usize, w: f32, h: f32) -> Vec<[f32; 4]> {
+    if option_count == 0 {
+        return Vec::new();
+    }
+    let btn_w = (w * 0.56).clamp(240.0, 760.0);
+    let btn_h = (h * 0.082).clamp(44.0, 62.0);
+    let gap = (h * 0.022).clamp(10.0, 18.0);
+    let total_h = (option_count as f32) * btn_h + ((option_count.saturating_sub(1)) as f32) * gap;
+    let start_x = (w - btn_w) * 0.5;
+    let start_y = ((h * 0.62) - total_h).max(h * 0.14) * 0.5 + h * 0.08;
+
+    (0..option_count)
+        .map(|i| [start_x, start_y + (i as f32) * (btn_h + gap), btn_w, btn_h])
+        .collect()
 }
 
 fn compute_dialogue_rect(style: DialogueStyleKind, w: f32, h: f32) -> (f32, f32, f32, f32) {

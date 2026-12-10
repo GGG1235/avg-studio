@@ -9,12 +9,14 @@ namespace AvgStudio.Win.State;
 /// 列表中单条指令积木的轻量只读视图项。
 /// </summary>
 public sealed record BlockListItem(
+    string IndexLabel,
     string BlockId,
     string BlockKind,
     string TypeKey,
     string DisplayTitle,
     string PrimaryText,
-    string SecondaryText);
+    string SecondaryText,
+    string AccentHex);
 
 /// <summary>
 /// Windows 原生壳视图状态仓库：驱动 M2 全量 28 种积木、4 套 11 槽位主题、叙事流程图静态诊断与九宫格智能检查器。
@@ -52,6 +54,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     public string ActiveLocale => AvgFfiNative.CurrentLocale(_handle);
 
     public string WindowTitle => $"{this["app.title"]} — {this["app.subtitle"]}";
+
+    public string BlockCountLabel => $"{Blocks.Count} {this["panel.blocks.count_suffix"]}";
 
     public string OnStageCharactersText => _onStageSummary;
 
@@ -132,7 +136,11 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         Notify("Item[]");
         Notify(nameof(WindowTitle));
         Notify(nameof(ActiveLocale));
+        Notify(nameof(BlockCountLabel));
     }
+
+    public void ToggleLocale() =>
+        SwitchLocale(ActiveLocale == "zh-CN" ? "en-US" : "zh-CN");
 
     public void SwitchTheme(string themeSlug) =>
         DispatchAndRefresh(new { cmd = "set_project_theme", theme = themeSlug }, reloadList: true);
@@ -501,11 +509,14 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         if (chapters.GetArrayLength() > 0)
         {
             JsonElement blocks = chapters[0].GetProperty("fragments")[0].GetProperty("blocks");
+            int lineNum = 1;
             foreach (JsonElement blk in blocks.EnumerateArray())
             {
-                Blocks.Add(ParseBlockRow(blk));
+                Blocks.Add(ParseBlockRow(blk, lineNum));
+                lineNum++;
             }
         }
+        Notify(nameof(BlockCountLabel));
 
         PopulateFlowAndAssist(root);
 
@@ -568,7 +579,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         }
     }
 
-    private BlockListItem ParseBlockRow(JsonElement blk)
+    private BlockListItem ParseBlockRow(JsonElement blk, int lineNumber)
     {
         string id = blk.GetProperty("id").GetString() ?? string.Empty;
         string kind = blk.GetProperty("type").GetString() ?? string.Empty;
@@ -604,6 +615,17 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             _ => "block.narration.title",
         };
 
+        string accentHex = kind switch
+        {
+            "dialogue" or "narration" or "floatingText" => "#F25C66",
+            "scene" or "destroyScene" or "curtain" => "#4ECDC4",
+            "characterStage" or "removeCharacter" or "animateSprite" or "portraitStyleRule" => "#A78BFA",
+            "branch" or "if" or "setVar" or "callFragment" => "#F5B971",
+            "sound" or "stopSound" or "video" or "stopVideo" => "#59C98D",
+            "camera" or "resetCamera" or "particle" => "#56B6F7",
+            _ => "#8C95A6",
+        };
+
         string primary = TryString(blk, "text")
             ?? TryString(blk, "background_uri")
             ?? TryString(blk, "portrait_uri")
@@ -617,7 +639,15 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             ?? TryString(blk, "character_id")
             ?? string.Empty;
 
-        return new BlockListItem(id, kind, titleKey, this[titleKey], primary, secondary);
+        return new BlockListItem(
+            lineNumber.ToString("D2"),
+            id,
+            kind,
+            titleKey,
+            this[titleKey],
+            primary,
+            secondary,
+            accentHex);
     }
 
     private static string? TryString(JsonElement elem, string prop) =>

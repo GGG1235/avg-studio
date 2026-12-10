@@ -8,9 +8,9 @@
 
 use avg_audio::DesktopAudioPlayer;
 use avg_schema::{Project, SaveSlot, parse_project_json};
-use avg_stage::StageGpuRenderer;
+use avg_stage::{StageGpuRenderer, compute_choice_button_rects};
 use avg_vfs::{AvgpakArchive, standalone_release_master_key};
-use avg_vm::StoryVm;
+use avg_vm::{StoryVm, VmStepOutcome};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,6 +49,7 @@ struct DesktopPlayerApp {
     audio: DesktopAudioPlayer,
     failed_media_uris: HashSet<String>,
     save_dir: PathBuf,
+    cursor_pos: [f32; 2],
     window: Option<Arc<Window>>,
     renderer: Option<StageGpuRenderer>,
 }
@@ -66,11 +67,40 @@ impl DesktopPlayerApp {
             audio: DesktopAudioPlayer::open_or_silent(),
             failed_media_uris: HashSet::new(),
             save_dir,
+            cursor_pos: [0.0, 0.0],
             window: None,
             renderer: None,
         };
         app.sync_audio_state();
         app
+    }
+
+    fn advance_story_or_restart(&mut self) {
+        let outcome = self.vm.step();
+        if matches!(outcome, VmStepOutcome::Finished) {
+            self.vm = StoryVm::new(Arc::clone(&self.project));
+            let _ = self.vm.step();
+        }
+        self.sync_stage_media();
+        self.request_redraw();
+    }
+
+    fn hit_test_choice_at(&self, x: f32, y: f32) -> Option<usize> {
+        let choices = &self.vm.stage().active_choices;
+        if choices.is_empty() {
+            return None;
+        }
+        let size = self.window.as_ref()?.inner_size();
+        let rects =
+            compute_choice_button_rects(choices.len(), size.width as f32, size.height as f32);
+        rects.iter().enumerate().find_map(|(idx, r)| {
+            let inside = x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+            if inside && choices[idx].enabled {
+                Some(idx)
+            } else {
+                None
+            }
+        })
     }
 
     fn request_redraw(&self) {
@@ -230,14 +260,30 @@ impl ApplicationHandler for DesktopPlayerApp {
                     let _ = gpu.render_surface_frame(self.vm.stage());
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_pos = [position.x as f32, position.y as f32];
+                if !self.vm.stage().active_choices.is_empty() {
+                    let hovered = self.hit_test_choice_at(self.cursor_pos[0], self.cursor_pos[1]);
+                    if self.vm.stage().hovered_choice != hovered {
+                        self.vm.stage_mut().hovered_choice = hovered;
+                        self.request_redraw();
+                    }
+                }
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
             } => {
-                let _ = self.vm.step();
-                self.sync_stage_media();
-                self.request_redraw();
+                if !self.vm.stage().active_choices.is_empty() {
+                    if let Some(choice_idx) =
+                        self.hit_test_choice_at(self.cursor_pos[0], self.cursor_pos[1])
+                    {
+                        choose_option(self, choice_idx);
+                    }
+                } else {
+                    self.advance_story_or_restart();
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let scrolled_up = match delta {
@@ -263,10 +309,8 @@ impl ApplicationHandler for DesktopPlayerApp {
 fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, code: KeyCode) {
     match code {
         KeyCode::Escape => event_loop.exit(),
-        KeyCode::Space | KeyCode::Enter => {
-            let _ = app.vm.step();
-            app.sync_stage_media();
-            app.request_redraw();
+        KeyCode::Space | KeyCode::Enter if app.vm.stage().active_choices.is_empty() => {
+            app.advance_story_or_restart();
         }
         KeyCode::Backspace => rollback_once(app),
         KeyCode::F5 => app.quick_save(),

@@ -12,7 +12,7 @@ use avg_schema::{
     FragmentCallFrame, FragmentId, PerformanceSegment, Project, SaveSlot, StoryBlock,
     TimelineKeyframe, VariableValue,
 };
-use avg_stage::{ActiveFloatingText, StageState};
+use avg_stage::{ActiveChoiceButton, ActiveFloatingText, StageState};
 pub use lookahead::{DEFAULT_LOOKAHEAD_BLOCKS, collect_lookahead_assets};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -254,6 +254,8 @@ impl StoryVm {
             }
         }
 
+        self.stage.active_choices.clear();
+        self.stage.hovered_choice = None;
         self.fragment_id = chosen.target_fragment_id.clone();
         self.block_index = 0;
         Ok(self.step())
@@ -572,6 +574,16 @@ impl StoryVm {
                     })
                     .cloned()
                     .collect();
+                self.stage.active_choices = visible
+                    .iter()
+                    .map(|opt| ActiveChoiceButton {
+                        label: opt.label.clone(),
+                        enabled: opt.required_flag.as_ref().is_none_or(|flag| {
+                            matches!(self.variables.get(flag), Some(VariableValue::Bool(true)))
+                        }),
+                    })
+                    .collect();
+                self.stage.hovered_choice = None;
                 self.pending_choices = Some(visible.clone());
                 Some(VmStepOutcome::WaitingForChoice {
                     block_id: id.clone(),

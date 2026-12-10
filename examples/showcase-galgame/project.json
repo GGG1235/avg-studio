@@ -58,7 +58,14 @@
               "id": "blk_04",
               "speaker": "真琴",
               "portrait_id": "makoto",
-              "text": "放学后的天台风很舒服呢。要一起等到第一颗星星亮起来吗？"
+              "text": "放学后的天台风很舒服呢。（点击画面或按空格继续对话）"
+            },
+            {
+              "type": "dialogue",
+              "id": "blk_04b",
+              "speaker": "真琴",
+              "portrait_id": "makoto",
+              "text": "夕阳马上就要落到教学楼后面了……要一起等到第一颗星星亮起来吗？"
             },
             {
               "type": "branch",

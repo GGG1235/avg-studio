@@ -181,5 +181,7 @@ public sealed partial class MainWindow : Window
 
     private void OnSwitchEnUsClick(object sender, RoutedEventArgs e) => _store.SwitchLocale("en-US");
 
+    private void OnToggleLocaleClick(object sender, RoutedEventArgs e) => _store.ToggleLocale();
+
     private void OnExitClick(object sender, RoutedEventArgs e) => Close();
 }

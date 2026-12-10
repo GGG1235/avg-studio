@@ -168,6 +168,63 @@ impl TypographyAtlas {
         &self.shaped_glyphs
     }
 
+    /// 针对分支选项按钮、角色名牌等短文本执行轻量排版并复用同一 GPU 字形图集（不覆盖主对话框缓存）。
+    pub fn shape_ephemeral_into(
+        &mut self,
+        text: &str,
+        origin_x: f32,
+        origin_y: f32,
+        max_width_px: u32,
+        out: &mut Vec<PositionedGlyph>,
+    ) {
+        out.clear();
+        if text.is_empty() {
+            return;
+        }
+
+        self.line_buffer
+            .set_wrap(&mut self.font_system, Wrap::WordOrGlyph);
+        self.line_buffer.set_size(
+            &mut self.font_system,
+            Some(max_width_px as f32),
+            Some(120.0),
+        );
+        self.line_buffer.set_text(
+            &mut self.font_system,
+            text,
+            Attrs::new().family(Family::SansSerif),
+            Shaping::Advanced,
+        );
+        self.line_buffer
+            .shape_until_scroll(&mut self.font_system, false);
+
+        let mut raw_glyphs = Vec::with_capacity(text.chars().count());
+        for run in self.line_buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let physical = glyph.physical((origin_x, origin_y + run.line_y), 1.0);
+                raw_glyphs.push(physical);
+            }
+        }
+
+        for physical in raw_glyphs {
+            if let Some(region) = self.ensure_glyph_cached(physical.cache_key)
+                && region.width_px > 0
+                && region.height_px > 0
+            {
+                out.push(PositionedGlyph {
+                    screen_x: (physical.x + region.placement_left) as f32,
+                    screen_y: (physical.y - region.placement_top) as f32,
+                    width_px: region.width_px as f32,
+                    height_px: region.height_px as f32,
+                    u0: region.u0,
+                    v0: region.v0,
+                    u_width: region.u_width,
+                    v_height: region.v_height,
+                });
+            }
+        }
+    }
+
     /// 取出本帧新增的图集脏块队列供 `wgpu::Queue::write_texture` 批量同步。
     pub fn drain_pending_uploads(&mut self) -> (bool, std::vec::Drain<'_, DirtyAtlasUpload>) {
         let was_cleared = self.atlas_cleared_flag;

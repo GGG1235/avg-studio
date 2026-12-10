@@ -18,7 +18,7 @@ use avg_schema::{
 };
 pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
-pub use renderer::{StageGpuRenderer, StageRenderError};
+pub use renderer::{StageGpuRenderer, StageRenderError, compute_choice_button_rects};
 use serde::{Deserialize, Serialize};
 pub use texture_cache::{
     DEFAULT_VRAM_BUDGET_BYTES, DecodedRgbaImage, GpuTextureCache, TextureCacheError,
@@ -65,6 +65,13 @@ pub struct ActiveDialogue {
     pub revealed_glyphs: usize,
 }
 
+/// 当前正在舞台中央呈现的分支选项按钮状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveChoiceButton {
+    pub label: String,
+    pub enabled: bool,
+}
+
 /// 舞台即时视觉快照（供 `wgpu` 渲染器消费及 Rollback 快照快速恢复）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageState {
@@ -89,6 +96,10 @@ pub struct StageState {
     pub active_performance: Option<PerformanceSegment>,
     pub active_extension_ui: Option<String>,
     pub dialogue: Option<ActiveDialogue>,
+    #[serde(default)]
+    pub active_choices: Vec<ActiveChoiceButton>,
+    #[serde(default)]
+    pub hovered_choice: Option<usize>,
 }
 
 impl Default for StageState {
@@ -122,6 +133,8 @@ impl StageState {
             active_performance: None,
             active_extension_ui: None,
             dialogue: None,
+            active_choices: Vec::new(),
+            hovered_choice: None,
         }
     }
 
@@ -146,6 +159,8 @@ impl StageState {
         self.active_performance = None;
         self.active_extension_ui = None;
         self.dialogue = None;
+        self.active_choices.clear();
+        self.hovered_choice = None;
     }
 
     /// 更新或插入在场角色立绘。
