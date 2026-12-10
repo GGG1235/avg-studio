@@ -7,6 +7,7 @@
         Height="920"
         MinWidth="1180"
         MinHeight="720"
+        WindowStyle="None"
         Background="Transparent"
         Foreground="#F3F5F9"
         FontFamily="Segoe UI, Microsoft YaHei UI">
@@ -27,15 +28,21 @@
   </Window.Resources>
 
   <DockPanel Background="{StaticResource BgCanvasBrush}">
-    <!-- 一体化无边框毛玻璃顶栏（44px：品牌徽标 + 紧凑菜单 + 高频胶囊 + 窗口控制按钮） -->
+    <!-- 一体化无边框毛玻璃顶栏（44px：左品牌+菜单 | 中间可拖拽留白 | 右高频胶囊+唯一一组矢量窗口控制按钮） -->
     <Border DockPanel.Dock="Top"
             Height="44"
             Background="{StaticResource BgHeaderBrush}"
             BorderBrush="{StaticResource BorderHairlineBrush}"
             BorderThickness="0,0,0,1"
-            Padding="12,0,8,0">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Left"
+            Padding="12,0,6,0">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Column="0"
                     Orientation="Horizontal"
                     VerticalAlignment="Center"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -117,10 +124,11 @@
           </Menu>
         </StackPanel>
 
-        <!-- 右侧高频胶囊 + 无边框自定义窗口最小化/最大化/关闭 -->
-        <StackPanel DockPanel.Dock="Right"
+        <!-- 右侧高频胶囊 + 严格贴齐右上角的唯一矢量窗口控制按钮 -->
+        <StackPanel Grid.Column="2"
                     Orientation="Horizontal"
                     VerticalAlignment="Center"
+                    HorizontalAlignment="Right"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
           <Button Content="{Binding [toolbar.run_player]}"
                   Style="{StaticResource PillButtonStyle}"
@@ -141,12 +149,18 @@
           <Button Content="{Binding [toolbar.export]}"
                   Style="{StaticResource PrimaryCoralButtonStyle}"
                   Click="OnExportGameClick"
-                  Margin="0,0,12,0" />
-          <Button Content="—" Style="{StaticResource CaptionButtonStyle}" Click="OnMinimizeWindowClick" />
-          <Button Content="□" Style="{StaticResource CaptionButtonStyle}" Click="OnMaximizeWindowClick" />
-          <Button Content="✕" Style="{StaticResource CaptionCloseButtonStyle}" Click="OnExitClick" />
+                  Margin="0,0,10,0" />
+          <Button Style="{StaticResource CaptionButtonStyle}" Click="OnMinimizeWindowClick">
+            <Path Data="M 0,5 L 10,5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.1" Width="10" Height="10" />
+          </Button>
+          <Button Style="{StaticResource CaptionButtonStyle}" Click="OnMaximizeWindowClick">
+            <Rectangle Width="9" Height="9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.1" RadiusX="1.2" RadiusY="1.2" />
+          </Button>
+          <Button Style="{StaticResource CaptionCloseButtonStyle}" Click="OnExitClick">
+            <Path Data="M 1,1 L 9,9 M 9,1 L 1,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" Width="10" Height="10" />
+          </Button>
         </StackPanel>
-      </DockPanel>
+      </Grid>
     </Border>
 
     <!-- 底部极简状态条 -->
@@ -320,11 +334,18 @@
                 Padding="12"
                 Margin="0,0,0,10">
           <DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-              <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                 <TextBlock Text="{Binding [panel.stage.title]}"
                            FontWeight="SemiBold"
                            FontSize="13.5"
+                           TextTrimming="CharacterEllipsis"
+                           MaxWidth="210"
                            VerticalAlignment="Center" />
                 <Border Background="{StaticResource AccentCoralSubtleBrush}"
                         BorderBrush="#55F25C66"
@@ -339,12 +360,12 @@
                 </Border>
               </StackPanel>
 
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <StackPanel Grid.Column="1" Orientation="Horizontal">
                 <Button Content="{Binding [toolbar.play]}" Style="{StaticResource PrimaryCoralButtonStyle}" Click="OnPlayFromStartClick" Padding="10,4" Margin="0,0,5,0" />
                 <Button Content="{Binding [toolbar.step]}" Style="{StaticResource PillButtonStyle}" Click="OnStepPreviewClick" Padding="9,4" Margin="0,0,5,0" />
                 <Button Content="{Binding [toolbar.rollback]}" Style="{StaticResource PillButtonStyle}" Click="OnRollbackPreviewClick" Padding="9,4" />
               </StackPanel>
-            </DockPanel>
+            </Grid>
 
             <Border x:Name="ViewportContainer"
                     Background="#08090D"
