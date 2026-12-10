@@ -102,6 +102,39 @@ public sealed partial class MainWindow : Window
 
     private void OnThemeClassicalClick(object sender, RoutedEventArgs e) => _store.SwitchTheme("classical-folio");
 
+    private void OnCreateSnapshotClick(object sender, RoutedEventArgs e) => _store.CreateTimeMachineSnapshot();
+
+    private void OnRestoreSnapshotClick(object sender, RoutedEventArgs e) => _store.RestoreLatestSnapshot();
+
+    private void OnExportCsvClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = "script.csv" };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _store.ExportScriptCsv(dialog.FileName);
+        }
+    }
+
+    private void OnImportCsvClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = "CSV (*.csv)|*.csv" };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _store.ImportScriptCsv(dialog.FileName);
+        }
+    }
+
+    private void OnExportMarkdownClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog { Filter = "Markdown (*.md)|*.md", FileName = "screenplay.md" };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _store.ExportScriptMarkdown(dialog.FileName);
+        }
+    }
+
+    private void OnAddDbItemClick(object sender, RoutedEventArgs e) => _store.AddSampleDatabaseItem();
+
     private void OnAnchorGridClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string anchorCode })

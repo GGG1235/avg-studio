@@ -5,14 +5,20 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+avg-ai = { path = "../avg-ai" }
+avg-audio = { path = "../avg-audio" }
+avg-database = { path = "../avg-database" }
 avg-i18n = { path = "../avg-i18n" }
 avg-schema = { path = "../avg-schema" }
 avg-stage = { path = "../avg-stage" }
 avg-vfs = { path = "../avg-vfs" }
 avg-vm = { path = "../avg-vm" }
+blake3.workspace = true
+rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+zstd.workspace = true
 
 [lints]
 workspace = true

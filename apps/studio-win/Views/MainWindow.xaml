@@ -45,6 +45,16 @@
         <MenuItem Header="{Binding [menu.theme.comic_ink]}" Click="OnThemeComicClick" />
         <MenuItem Header="{Binding [menu.theme.classical_folio]}" Click="OnThemeClassicalClick" />
       </MenuItem>
+      <MenuItem Header="{Binding [menu.tools]}">
+        <MenuItem Header="{Binding [menu.tools.snapshot_create]}" Click="OnCreateSnapshotClick" />
+        <MenuItem Header="{Binding [menu.tools.snapshot_restore_latest]}" Click="OnRestoreSnapshotClick" />
+        <Separator />
+        <MenuItem Header="{Binding [menu.tools.export_csv]}" Click="OnExportCsvClick" />
+        <MenuItem Header="{Binding [menu.tools.import_csv]}" Click="OnImportCsvClick" />
+        <MenuItem Header="{Binding [menu.tools.export_markdown]}" Click="OnExportMarkdownClick" />
+        <Separator />
+        <MenuItem Header="{Binding [menu.tools.add_db_item]}" Click="OnAddDbItemClick" />
+      </MenuItem>
       <MenuItem Header="{Binding [menu.preview]}">
         <MenuItem Header="{Binding [menu.preview.play_from_start]}" Click="OnPlayFromStartClick" />
         <MenuItem Header="{Binding [menu.preview.play_from_selected]}" Click="OnPlayFromSelectedClick" />

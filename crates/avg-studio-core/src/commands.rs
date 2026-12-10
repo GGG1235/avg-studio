@@ -2,6 +2,10 @@
 
 use crate::flow_graph::ChapterFlowGraph;
 use crate::inspector::InspectorAssistContext;
+use crate::time_machine::{SnapshotMeta, TimeMachineError};
+use avg_ai::{VoiceAlignmentProposal, VoiceTranscriptInput};
+use avg_audio::BgmLoopMarker;
+use avg_database::{DatabaseError, DatabaseRow, GameDatabase};
 use avg_i18n::I18nError;
 use avg_schema::{
     AnchorPoint, BlockId, ChapterId, FragmentId, Project, SaveSlot, SchemaError, StoryBlock,
@@ -27,6 +31,12 @@ pub enum StudioError {
 
     #[error(transparent)]
     Vfs(#[from] VfsError),
+
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
+
+    #[error(transparent)]
+    TimeMachine(#[from] TimeMachineError),
 
     #[error("project file io error: {0}")]
     Io(#[from] std::io::Error),
@@ -125,6 +135,32 @@ pub enum EditorCommand {
     LoadPreviewSlot {
         slot_index: u32,
     },
+    CreateTimeMachineSnapshot {
+        label: String,
+    },
+    RestoreTimeMachineSnapshot {
+        snapshot_id: i64,
+    },
+    ExportScriptCsv {
+        path: String,
+    },
+    ImportScriptCsv {
+        path: String,
+    },
+    ExportScriptMarkdown {
+        path: String,
+    },
+    UpsertDatabaseRow {
+        collection_id: String,
+        row: DatabaseRow,
+    },
+    AutoAlignVoices {
+        chapter_id: ChapterId,
+        transcripts: Vec<VoiceTranscriptInput>,
+    },
+    SetBgmLoopMarker {
+        marker: BgmLoopMarker,
+    },
     Undo,
     Redo,
 }
@@ -178,6 +214,23 @@ pub enum StudioDeltaKind {
     SaveSlotCaptured {
         slot: SaveSlot,
     },
+    TimeMachineSnapshotCreated {
+        meta: SnapshotMeta,
+    },
+    ScriptSyncCompleted {
+        path: String,
+        affected_rows: usize,
+    },
+    DatabaseRowUpserted {
+        collection_id: String,
+        row_id: String,
+    },
+    VoiceAlignmentComputed {
+        proposals: Vec<VoiceAlignmentProposal>,
+    },
+    BgmLoopMarkerUpdated {
+        marker: BgmLoopMarker,
+    },
     NoOp,
 }
 
@@ -203,4 +256,6 @@ pub struct StudioSnapshot {
     pub flow_graph: ChapterFlowGraph,
     pub inspector_assist: InspectorAssistContext,
     pub slot_documents: Vec<VisualUiDocument>,
+    pub database: GameDatabase,
+    pub snapshots: Vec<SnapshotMeta>,
 }

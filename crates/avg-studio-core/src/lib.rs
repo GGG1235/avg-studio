@@ -12,7 +12,12 @@ pub mod default_shell;
 mod export;
 pub mod flow_graph;
 pub mod inspector;
+pub mod script_sync;
+pub mod time_machine;
 
+use avg_ai::align_voice_transcripts;
+use avg_audio::BgmLoopMarker;
+use avg_database::GameDatabase;
 use avg_i18n::I18nCatalog;
 use avg_schema::{
     AnchorPoint, BlockId, ChapterId, FragmentId, Project, SaveSlot, StoryBlock, VisualUiThemeId,
@@ -29,6 +34,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+use time_machine::TimeMachineStore;
 
 /// 内部可逆编辑事务记录。
 #[derive(Debug, Clone)]
@@ -67,6 +73,9 @@ pub struct StudioCore {
     i18n: I18nCatalog,
     project: Project,
     project_root_dir: Option<PathBuf>,
+    database: GameDatabase,
+    bgm_loops: BTreeMap<String, BgmLoopMarker>,
+    time_machine: TimeMachineStore,
     undo_stack: Vec<UndoAction>,
     redo_stack: Vec<UndoAction>,
     preview_vm: Option<StoryVm>,
@@ -87,11 +96,17 @@ impl StudioCore {
         let mut preview_vm = StoryVm::new(Arc::new(project.clone()));
         let _ = preview_vm.step();
 
+        let time_machine = TimeMachineStore::open_in_memory()
+            .expect("in-memory sqlite time machine must initialize");
+
         Self {
             revision: 1,
             i18n: I18nCatalog::new(),
             project,
             project_root_dir: None,
+            database: GameDatabase::with_starter_catalog(),
+            bgm_loops: BTreeMap::new(),
+            time_machine,
             undo_stack: Vec::with_capacity(64),
             redo_stack: Vec::with_capacity(32),
             preview_vm: Some(preview_vm),
@@ -117,6 +132,7 @@ impl StudioCore {
         let entry_frag = first_chapter.entry_fragment();
         let inspector_assist = compute_inspector_assist(&self.project, entry_frag, None);
         let slot_documents = build_default_shell_documents(self.project.active_theme);
+        let snapshots = self.time_machine.list_snapshots().unwrap_or_default();
 
         StudioSnapshot {
             revision: self.revision,
@@ -128,6 +144,8 @@ impl StudioCore {
             flow_graph,
             inspector_assist,
             slot_documents,
+            database: self.database.clone(),
+            snapshots,
         }
     }
 
@@ -436,6 +454,93 @@ impl StudioCore {
                     outcome: Some(outcome),
                     rollback_depth,
                 }
+            }
+            EditorCommand::CreateTimeMachineSnapshot { label } => {
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let meta = self.time_machine.record_snapshot(
+                    &label,
+                    now_ms,
+                    &self.project,
+                    &self.database,
+                )?;
+                self.revision += 1;
+                StudioDeltaKind::TimeMachineSnapshotCreated { meta }
+            }
+            EditorCommand::RestoreTimeMachineSnapshot { snapshot_id } => {
+                let (restored_project, restored_db) =
+                    self.time_machine.restore_snapshot(snapshot_id)?;
+                let project_id = restored_project.id.clone();
+                let project_name = restored_project.name.clone();
+                self.database = restored_db;
+                self.reset_with_project(restored_project, self.project_root_dir.clone());
+                StudioDeltaKind::ProjectReloaded {
+                    project_id,
+                    project_name,
+                }
+            }
+            EditorCommand::ExportScriptCsv { path } => {
+                let csv = script_sync::export_project_to_csv(&self.project);
+                let rows = csv.lines().count().saturating_sub(1);
+                fs::write(&path, csv)?;
+                self.revision += 1;
+                StudioDeltaKind::ScriptSyncCompleted {
+                    path,
+                    affected_rows: rows,
+                }
+            }
+            EditorCommand::ImportScriptCsv { path } => {
+                let raw_csv = fs::read_to_string(&path)?;
+                let affected_rows =
+                    script_sync::import_csv_into_project(&mut self.project, &raw_csv);
+                self.revision += 1;
+                StudioDeltaKind::ScriptSyncCompleted {
+                    path,
+                    affected_rows,
+                }
+            }
+            EditorCommand::ExportScriptMarkdown { path } => {
+                let md = script_sync::export_project_to_markdown(&self.project);
+                let lines = md.lines().count();
+                fs::write(&path, md)?;
+                self.revision += 1;
+                StudioDeltaKind::ScriptSyncCompleted {
+                    path,
+                    affected_rows: lines,
+                }
+            }
+            EditorCommand::UpsertDatabaseRow { collection_id, row } => {
+                let row_id = row.id.clone();
+                self.database.upsert_row(&collection_id, row)?;
+                self.revision += 1;
+                StudioDeltaKind::DatabaseRowUpserted {
+                    collection_id,
+                    row_id,
+                }
+            }
+            EditorCommand::AutoAlignVoices {
+                chapter_id,
+                transcripts,
+            } => {
+                let chapter = self
+                    .project
+                    .chapters
+                    .iter()
+                    .find(|c| c.id == chapter_id)
+                    .ok_or_else(|| StudioError::FragmentNotFound {
+                        chapter_id: chapter_id.0.clone(),
+                        fragment_id: "main".to_owned(),
+                    })?;
+                let proposals = align_voice_transcripts(chapter, &transcripts, 0.5);
+                self.revision += 1;
+                StudioDeltaKind::VoiceAlignmentComputed { proposals }
+            }
+            EditorCommand::SetBgmLoopMarker { marker } => {
+                self.bgm_loops
+                    .insert(marker.audio_uri.clone(), marker.clone());
+                self.revision += 1;
+                StudioDeltaKind::BgmLoopMarkerUpdated { marker }
             }
             EditorCommand::Undo => {
                 let Some(action) = self.undo_stack.pop() else {

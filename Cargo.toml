@@ -6,6 +6,9 @@ members = [
     "crates/avg-vfs",
     "crates/avg-vm",
     "crates/avg-stage",
+    "crates/avg-database",
+    "crates/avg-audio",
+    "crates/avg-ai",
     "crates/avg-studio-core",
     "crates/avg-ffi",
     "crates/avg-player-desktop",
@@ -25,6 +28,7 @@ cosmic-text = "0.12"
 getrandom = "0.2"
 pollster = "0.4"
 raw-window-handle = "0.6"
+rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

@@ -82,6 +82,24 @@ final class StudioMacStore {
         dispatchCommandObject(["cmd": "set_project_theme", "theme": themeSlug], reload: true)
     }
 
+    func createTimeMachineSnapshot() {
+        dispatchCommandObject(["cmd": "create_time_machine_snapshot", "label": "v\(revision)"], reload: true)
+    }
+
+    func addSampleDatabaseItem() {
+        dispatchCommandObject(
+            [
+                "cmd": "upsert_database_row",
+                "collection_id": "items",
+                "row": [
+                    "id": "item-\(revision + 1)",
+                    "fields": ["title": "Charm", "count": 1]
+                ]
+            ],
+            reload: true
+        )
+    }
+
     func applyAnchor(_ anchorCode: String) {
         guard let targetId = selectedBlockId else { return }
         dispatchCommandObject(
@@ -512,6 +530,10 @@ struct StudioMacApp: App {
                 Button(store.t("menu.theme.campus_notes")) { store.switchTheme("campus-notes") }
                 Button(store.t("menu.theme.comic_ink")) { store.switchTheme("comic-ink") }
                 Button(store.t("menu.theme.classical_folio")) { store.switchTheme("classical-folio") }
+            }
+            CommandMenu(store.t("menu.tools")) {
+                Button(store.t("menu.tools.snapshot_create")) { store.createTimeMachineSnapshot() }
+                Button(store.t("menu.tools.add_db_item")) { store.addSampleDatabaseItem() }
             }
             CommandMenu(store.t("menu.preview")) {
                 Button(store.t("menu.preview.play_from_start")) { store.playFromStart() }

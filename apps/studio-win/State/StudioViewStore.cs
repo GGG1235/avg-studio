@@ -30,6 +30,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private string _editPrimaryText = string.Empty;
     private string _editSecondaryText = string.Empty;
     private string _onStageSummary = "-";
+    private long? _latestSnapshotId;
     private string _statusBanner = string.Empty;
 
     public StudioViewStore()
@@ -135,6 +136,44 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
 
     public void SwitchTheme(string themeSlug) =>
         DispatchAndRefresh(new { cmd = "set_project_theme", theme = themeSlug }, reloadList: true);
+
+    public void CreateTimeMachineSnapshot() =>
+        DispatchAndRefresh(
+            new { cmd = "create_time_machine_snapshot", label = $"v{_revision}" },
+            reloadList: true);
+
+    public void RestoreLatestSnapshot()
+    {
+        if (_latestSnapshotId is long id)
+        {
+            DispatchAndRefresh(
+                new { cmd = "restore_time_machine_snapshot", snapshot_id = id },
+                reloadList: true);
+        }
+    }
+
+    public void ExportScriptCsv(string path) =>
+        DispatchAndRefresh(new { cmd = "export_script_csv", path }, reloadList: false);
+
+    public void ImportScriptCsv(string path) =>
+        DispatchAndRefresh(new { cmd = "import_script_csv", path }, reloadList: true);
+
+    public void ExportScriptMarkdown(string path) =>
+        DispatchAndRefresh(new { cmd = "export_script_markdown", path }, reloadList: false);
+
+    public void AddSampleDatabaseItem() =>
+        DispatchAndRefresh(
+            new
+            {
+                cmd = "upsert_database_row",
+                collection_id = "items",
+                row = new
+                {
+                    id = $"item-{_revision + 1}",
+                    fields = new Dictionary<string, object> { ["title"] = "Charm", ["count"] = 1 }
+                }
+            },
+            reloadList: true);
 
     public void ApplyAnchor(string anchorCode)
     {
@@ -464,6 +503,12 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         }
 
         PopulateFlowAndAssist(root);
+
+        _latestSnapshotId = null;
+        if (root.TryGetProperty("snapshots", out JsonElement snaps) && snaps.GetArrayLength() > 0)
+        {
+            _latestSnapshotId = snaps[0].GetProperty("id").GetInt64();
+        }
 
         if (prevSelectedId is not null)
         {
