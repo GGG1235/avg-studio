@@ -165,5 +165,9 @@
   "ctx.move_up": "上移积木",
   "ctx.move_down": "下移积木",
   "ctx.preview_here": "从此处预览",
-  "ctx.delete": "删除积木"
+  "ctx.delete": "删除积木",
+  "flow.expand": "全屏展开",
+  "flow.collapse": "收起画布",
+  "flow.reset_view": "重置视图",
+  "flow.pan_zoom_hint": "滚轮缩放 · 拖拽平移 · 点击节点跳转编辑"
 }

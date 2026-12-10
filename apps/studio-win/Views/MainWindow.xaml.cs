@@ -16,6 +16,11 @@ public sealed partial class MainWindow : Window
 {
     private readonly StudioViewStore _store;
     private bool _isDarkMode = true;
+    private bool _isFlowFullscreen;
+    private bool _isPanningFlow;
+    private Point _panStartScreen;
+    private double _panOriginX;
+    private double _panOriginY;
 
     public MainWindow(StudioViewStore store)
     {
@@ -44,6 +49,11 @@ public sealed partial class MainWindow : Window
         else if (ctrl && e.Key == Key.S)
         {
             OnSaveProjectClick(sender, e);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && _isFlowFullscreen)
+        {
+            ToggleFlowMapFullscreen();
             e.Handled = true;
         }
     }
@@ -263,6 +273,94 @@ public sealed partial class MainWindow : Window
         if (sender is FrameworkElement { DataContext: FlowNodeCard card })
         {
             _store.SelectFragment(card.FragmentId);
+            if (_isFlowFullscreen)
+            {
+                ToggleFlowMapFullscreen();
+            }
+            e.Handled = true;
+        }
+    }
+
+    private void OnFlowMapMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        double factor = e.Delta > 0 ? 1.12 : 0.89;
+        SetFlowZoom(FlowMapScale.ScaleX * factor);
+        e.Handled = true;
+    }
+
+    private void OnFlowZoomInClick(object sender, RoutedEventArgs e) => SetFlowZoom(FlowMapScale.ScaleX * 1.18);
+
+    private void OnFlowZoomOutClick(object sender, RoutedEventArgs e) => SetFlowZoom(FlowMapScale.ScaleX * 0.84);
+
+    private void OnFlowResetViewClick(object sender, RoutedEventArgs e)
+    {
+        FlowMapScale.ScaleX = 1.0;
+        FlowMapScale.ScaleY = 1.0;
+        FlowMapTranslate.X = 0.0;
+        FlowMapTranslate.Y = 0.0;
+        FlowZoomLabel.Text = "100%";
+    }
+
+    private void SetFlowZoom(double targetScale)
+    {
+        double clamped = Math.Clamp(targetScale, 0.35, 2.5);
+        FlowMapScale.ScaleX = clamped;
+        FlowMapScale.ScaleY = clamped;
+        FlowZoomLabel.Text = $"{Math.Round(clamped * 100)}%";
+    }
+
+    private void OnFlowMapMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _isPanningFlow = true;
+        _panStartScreen = e.GetPosition(FlowMapContainer);
+        _panOriginX = FlowMapTranslate.X;
+        _panOriginY = FlowMapTranslate.Y;
+        FlowMapContainer.CaptureMouse();
+    }
+
+    private void OnFlowMapMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_isPanningFlow)
+        {
+            return;
+        }
+        Point cur = e.GetPosition(FlowMapContainer);
+        FlowMapTranslate.X = _panOriginX + (cur.X - _panStartScreen.X);
+        FlowMapTranslate.Y = _panOriginY + (cur.Y - _panStartScreen.Y);
+    }
+
+    private void OnFlowMapMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_isPanningFlow)
+        {
+            _isPanningFlow = false;
+            FlowMapContainer.ReleaseMouseCapture();
+        }
+    }
+
+    private void OnToggleFlowFullscreenClick(object sender, RoutedEventArgs e) => ToggleFlowMapFullscreen();
+
+    /// <summary>
+    /// 在小抽屉模式与全工作区大画布模式之间无缝切换叙事地图（规避 Win32 HwndHost 置顶遮挡）。
+    /// </summary>
+    private void ToggleFlowMapFullscreen()
+    {
+        _isFlowFullscreen = !_isFlowFullscreen;
+        if (_isFlowFullscreen)
+        {
+            FlowMapTabSlot.Child = null;
+            FlowMapFullscreenSlot.Child = FlowMapContainer;
+            FlowMapFullscreenSlot.Visibility = Visibility.Visible;
+            MainWorkspaceGrid.Visibility = Visibility.Collapsed;
+            FlowExpandButton.Content = _store["flow.collapse"];
+        }
+        else
+        {
+            FlowMapFullscreenSlot.Child = null;
+            FlowMapFullscreenSlot.Visibility = Visibility.Collapsed;
+            FlowMapTabSlot.Child = FlowMapContainer;
+            MainWorkspaceGrid.Visibility = Visibility.Visible;
+            FlowExpandButton.Content = _store["flow.expand"];
         }
     }
 

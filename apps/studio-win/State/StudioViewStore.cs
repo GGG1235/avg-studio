@@ -985,13 +985,15 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                 double rawX = node.GetProperty("x").GetDouble();
                 double rawY = node.GetProperty("y").GetDouble();
                 int count = node.GetProperty("block_count").GetInt32();
-                double cx = 16.0 + rawX * 0.72;
-                double cy = 18.0 + rawY * 0.62;
+                double cx = 28.0 + rawX * 0.92;
+                double cy = 28.0 + rawY * 0.92;
                 positions[id] = (cx, cy);
                 FlowNodes.Add(new FlowNodeCard(id, name, cx, cy, $"{count}", idx == 0));
                 idx++;
             }
 
+            const double nodeW = 164.0;
+            const double nodeH = 58.0;
             if (fg.TryGetProperty("edges", out JsonElement edges))
             {
                 foreach (JsonElement edge in edges.EnumerateArray())
@@ -1001,19 +1003,42 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
                     if (positions.TryGetValue(from, out (double X, double Y) p1)
                         && positions.TryGetValue(to, out (double X, double Y) p2))
                     {
-                        double x1 = p1.X + 128.0;
-                        double y1 = p1.Y + 28.0;
-                        double x2 = p2.X;
-                        double y2 = p2.Y + 28.0;
-                        double midX = (x1 + x2) * 0.5;
-                        string pathText = string.Format(
-                            CultureInfo.InvariantCulture,
-                            "M {0:F1},{1:F1} C {2:F1},{1:F1} {2:F1},{3:F1} {4:F1},{3:F1}",
-                            x1,
-                            y1,
-                            midX,
-                            y2,
-                            x2);
+                        string pathText;
+                        if (Math.Abs(p1.X - p2.X) < 1.0)
+                        {
+                            // 同列纵向连接（例如子片段调用）：从上方节点底端平滑连入下方节点顶端
+                            double sx = p1.X + nodeW * 0.5;
+                            double sy = p1.Y + (p2.Y >= p1.Y ? nodeH : 0.0);
+                            double ex = p2.X + nodeW * 0.5;
+                            double ey = p2.Y + (p2.Y >= p1.Y ? 0.0 : nodeH);
+                            double midY = (sy + ey) * 0.5;
+                            pathText = string.Format(
+                                CultureInfo.InvariantCulture,
+                                "M {0:F1},{1:F1} C {0:F1},{2:F1} {3:F1},{2:F1} {3:F1},{4:F1}",
+                                sx,
+                                sy,
+                                midY,
+                                ex,
+                                ey);
+                        }
+                        else
+                        {
+                            // 跨列横向连接：右端口平滑三次贝塞尔连入左端口
+                            double x1 = p1.X + nodeW;
+                            double y1 = p1.Y + nodeH * 0.5;
+                            double x2 = p2.X;
+                            double y2 = p2.Y + nodeH * 0.5;
+                            double dx = Math.Max(48.0, Math.Abs(x2 - x1) * 0.48);
+                            pathText = string.Format(
+                                CultureInfo.InvariantCulture,
+                                "M {0:F1},{1:F1} C {2:F1},{1:F1} {3:F1},{4:F1} {5:F1},{4:F1}",
+                                x1,
+                                y1,
+                                x1 + dx,
+                                x2 - dx,
+                                y2,
+                                x2);
+                        }
                         FlowEdges.Add(new FlowEdgeCurve(Geometry.Parse(pathText)));
                     }
                 }

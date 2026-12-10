@@ -165,5 +165,9 @@
   "ctx.move_up": "Move Up",
   "ctx.move_down": "Move Down",
   "ctx.preview_here": "Preview Here",
-  "ctx.delete": "Delete Block"
+  "ctx.delete": "Delete Block",
+  "flow.expand": "Expand Map",
+  "flow.collapse": "Exit Fullscreen",
+  "flow.reset_view": "Reset View",
+  "flow.pan_zoom_hint": "Wheel to zoom · Drag to pan · Click node to jump"
 }

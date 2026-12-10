@@ -181,8 +181,10 @@
       </DockPanel>
     </Border>
 
+    <!-- 主工作区容器：底层双栏工作台 + 顶层可全屏展开的叙事地图浮层 -->
+    <Grid>
     <!-- 主工作区：仿 LetsGal Studio 宽敞可自由拖拽分栏布局（左剧本卡片流 | 分隔条 | 右实时舞台 + 毛玻璃标签抽屉） -->
-    <Grid Margin="12,10,12,10">
+    <Grid x:Name="MainWorkspaceGrid" Margin="12,10,12,10">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="1.08*" MinWidth="360" />
         <ColumnDefinition Width="8" />
@@ -590,78 +592,140 @@
               </ScrollViewer>
             </TabItem>
 
-            <!-- Tab 3: 可视化叙事地图（平滑贝塞尔连线 + 磨砂圆角节点卡片） -->
+            <!-- Tab 3: 可缩放/拖拽/全屏展开的可视化叙事地图 -->
             <TabItem Header="{Binding [tab.flow_map]}" Style="{StaticResource StudioTabItemStyle}">
-              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
-                <Grid MinWidth="560" MinHeight="220" Background="#08FFFFFF">
-                  <!-- 平滑珊瑚红贝塞尔连线层 -->
-                  <ItemsControl ItemsSource="{Binding FlowEdges}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <Canvas />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate>
-                        <Path Data="{Binding PathGeometry}"
-                              Stroke="#AAF25C66"
-                              StrokeThickness="2" />
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+              <Border x:Name="FlowMapTabSlot" Margin="0,8,0,0">
+                <Grid x:Name="FlowMapContainer"
+                      ClipToBounds="True"
+                      Background="#0AFFFFFF"
+                      MouseWheel="OnFlowMapMouseWheel"
+                      MouseLeftButtonDown="OnFlowMapMouseDown"
+                      MouseMove="OnFlowMapMouseMove"
+                      MouseLeftButtonUp="OnFlowMapMouseUp">
+                  <!-- 可缩放和平移的无限节点画布 -->
+                  <Canvas x:Name="FlowMapTransformCanvas" Background="Transparent">
+                    <Canvas.RenderTransform>
+                      <TransformGroup>
+                        <ScaleTransform x:Name="FlowMapScale" ScaleX="1" ScaleY="1" />
+                        <TranslateTransform x:Name="FlowMapTranslate" X="0" Y="0" />
+                      </TransformGroup>
+                    </Canvas.RenderTransform>
 
-                  <!-- 圆角磨砂节点卡片层 -->
-                  <ItemsControl ItemsSource="{Binding FlowNodes}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <Canvas />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemContainerStyle>
-                      <Style TargetType="ContentPresenter">
-                        <Setter Property="Canvas.Left" Value="{Binding X}" />
-                        <Setter Property="Canvas.Top" Value="{Binding Y}" />
-                      </Style>
-                    </ItemsControl.ItemContainerStyle>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate>
-                        <Border Width="128"
-                                Background="#CC181B24"
-                                BorderBrush="{StaticResource GlassBorderBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Padding="10,7"
-                                Cursor="Hand"
-                                MouseLeftButtonDown="OnFlowNodeClick">
-                          <StackPanel>
-                            <DockPanel>
-                              <TextBlock DockPanel.Dock="Left"
-                                         Text="{Binding Name}"
-                                         Foreground="#FFFFFF"
-                                         FontWeight="SemiBold"
-                                         FontSize="12"
-                                         TextTrimming="CharacterEllipsis" />
-                              <Border DockPanel.Dock="Right"
-                                      Background="#24F25C66"
-                                      CornerRadius="8"
-                                      Padding="6,1">
-                                <TextBlock Text="{Binding BlockBadge}"
-                                           Foreground="{StaticResource AccentCoralBrush}"
-                                           FontSize="10"
-                                           FontWeight="SemiBold" />
-                              </Border>
-                            </DockPanel>
-                            <TextBlock Text="{Binding FragmentId}"
-                                       Foreground="{StaticResource TextMutedBrush}"
-                                       FontSize="10"
-                                       Margin="0,3,0,0" />
-                          </StackPanel>
-                        </Border>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
+                    <!-- 平滑珊瑚红贝塞尔连线层 -->
+                    <ItemsControl ItemsSource="{Binding FlowEdges}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <Canvas />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Path Data="{Binding PathGeometry}"
+                                Stroke="#CCF25C66"
+                                StrokeThickness="2" />
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- 圆角磨砂节点卡片层（修复徽标拉伸与截断） -->
+                    <ItemsControl ItemsSource="{Binding FlowNodes}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <Canvas />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemContainerStyle>
+                        <Style TargetType="ContentPresenter">
+                          <Setter Property="Canvas.Left" Value="{Binding X}" />
+                          <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                        </Style>
+                      </ItemsControl.ItemContainerStyle>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border Width="164"
+                                  Height="58"
+                                  Background="#D8181B24"
+                                  BorderBrush="{StaticResource GlassBorderBrush}"
+                                  BorderThickness="1"
+                                  CornerRadius="8"
+                                  Padding="10,8"
+                                  Cursor="Hand"
+                                  MouseLeftButtonDown="OnFlowNodeClick">
+                            <StackPanel VerticalAlignment="Center">
+                              <Grid>
+                                <Grid.ColumnDefinitions>
+                                  <ColumnDefinition Width="*" />
+                                  <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding Name}"
+                                           Foreground="#FFFFFF"
+                                           FontWeight="SemiBold"
+                                           FontSize="12"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                                <Border Grid.Column="1"
+                                        Background="#2BF25C66"
+                                        CornerRadius="8"
+                                        Padding="7,1"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding BlockBadge}"
+                                             Foreground="{StaticResource AccentCoralBrush}"
+                                             FontSize="10.5"
+                                             FontWeight="SemiBold" />
+                                </Border>
+                              </Grid>
+                              <TextBlock Text="{Binding FragmentId}"
+                                         Foreground="{StaticResource TextMutedBrush}"
+                                         FontSize="10"
+                                         TextTrimming="CharacterEllipsis"
+                                         Margin="0,4,0,0" />
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Canvas>
+
+                  <!-- 右上角悬浮缩放与全屏展开控制条 -->
+                  <Border HorizontalAlignment="Right"
+                          VerticalAlignment="Top"
+                          Margin="8"
+                          Background="#CC141720"
+                          BorderBrush="{StaticResource GlassBorderBrush}"
+                          BorderThickness="1"
+                          CornerRadius="7"
+                          Padding="4">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button Content="－" Style="{StaticResource PillButtonStyle}" Padding="7,2" Click="OnFlowZoomOutClick" Margin="0,0,3,0" />
+                      <TextBlock x:Name="FlowZoomLabel"
+                                 Text="100%"
+                                 Foreground="{StaticResource TextSecondaryBrush}"
+                                 FontSize="11"
+                                 VerticalAlignment="Center"
+                                 Margin="5,0" />
+                      <Button Content="＋" Style="{StaticResource PillButtonStyle}" Padding="7,2" Click="OnFlowZoomInClick" Margin="0,0,5,0" />
+                      <Button Content="{Binding [flow.reset_view]}" Style="{StaticResource PillButtonStyle}" Padding="8,2" Click="OnFlowResetViewClick" Margin="0,0,5,0" />
+                      <Button x:Name="FlowExpandButton"
+                              Content="{Binding [flow.expand]}"
+                              Style="{StaticResource PrimaryCoralButtonStyle}"
+                              Padding="9,2"
+                              Click="OnToggleFlowFullscreenClick" />
+                    </StackPanel>
+                  </Border>
+
+                  <!-- 左下角操作提示 -->
+                  <TextBlock Text="{Binding [flow.pan_zoom_hint]}"
+                             Foreground="{StaticResource TextMutedBrush}"
+                             FontSize="10.5"
+                             HorizontalAlignment="Left"
+                             VerticalAlignment="Bottom"
+                             Margin="10,0,0,7"
+                             IsHitTestVisible="False" />
                 </Grid>
-              </ScrollViewer>
+              </Border>
             </TabItem>
 
             <!-- Tab 4: 实时缩略图素材库（点击任意卡片一键插入场景/立绘/音频积木） -->
@@ -720,6 +784,17 @@
           </TabControl>
         </Border>
       </Grid>
+    </Grid>
+
+    <!-- 全屏展开时的叙事地图毛玻璃承载浮层 -->
+    <Border x:Name="FlowMapFullscreenSlot"
+            Visibility="Collapsed"
+            Margin="12,10,12,10"
+            Background="{StaticResource BgSurfaceBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="10"
+            Padding="8" />
     </Grid>
   </DockPanel>
 </Window>
