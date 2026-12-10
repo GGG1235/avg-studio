@@ -220,6 +220,7 @@ dependencies = [
  "avg-stage",
  "avg-vfs",
  "avg-vm",
+ "serde",
  "serde_json",
  "winit",
 ]

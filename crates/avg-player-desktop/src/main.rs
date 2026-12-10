@@ -11,11 +11,13 @@ use avg_audio::DesktopAudioPlayer;
 use avg_i18n::I18nCatalog;
 use avg_schema::{FragmentId, Project, SaveSlot, parse_project_json};
 use avg_stage::{
-    BacklogOverlay, PlayerHudOverlay, ProgressTreeOverlay, StageGpuRenderer,
+    BacklogOverlay, PlayerHudOverlay, ProgressTreeOverlay, SettingsOverlay, StageGpuRenderer,
     compute_choice_button_rects, compute_hud_button_rects, compute_progress_tree_node_rects,
+    compute_settings_button_rects,
 };
 use avg_vfs::{AvgpakArchive, standalone_release_master_key};
 use avg_vm::{GlobalPlayProgress, StoryVm, VmStepOutcome};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,8 +31,30 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 const QUICK_SAVE_SLOT_INDEX: u32 = 1;
-const AUTO_ADVANCE_INTERVAL: Duration = Duration::from_millis(2200);
 const SKIP_ADVANCE_INTERVAL: Duration = Duration::from_millis(75);
+
+/// 持久化到 `saves/player_settings.json` 的玩家本地偏好设置。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct PlayerSettings {
+    master_volume: f32,
+    bgm_volume: f32,
+    sfx_volume: f32,
+    auto_interval_ms: u64,
+    locale: String,
+}
+
+impl Default for PlayerSettings {
+    fn default() -> Self {
+        Self {
+            master_volume: 0.85,
+            bgm_volume: 0.70,
+            sfx_volume: 0.95,
+            auto_interval_ms: 2200,
+            locale: "zh-CN".to_owned(),
+        }
+    }
+}
 
 enum MediaSource {
     Pak(AvgpakArchive),
@@ -66,6 +90,8 @@ struct DesktopPlayerApp {
     progress_tree_open: bool,
     backlog_open: bool,
     backlog_scroll: usize,
+    settings_open: bool,
+    settings: PlayerSettings,
     last_auto_tick: Instant,
     window: Option<Arc<Window>>,
     renderer: Option<StageGpuRenderer>,
@@ -83,12 +109,26 @@ impl DesktopPlayerApp {
         }
         let _ = vm.step();
 
+        let settings: PlayerSettings = fs::read_to_string(save_dir.join("player_settings.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let mut i18n = I18nCatalog::new();
+        let _ = i18n.set_locale(&settings.locale);
+        let audio = DesktopAudioPlayer::open_or_silent();
+        audio.set_volumes(
+            settings.master_volume,
+            settings.bgm_volume,
+            settings.sfx_volume,
+            settings.sfx_volume,
+        );
+
         let mut app = Self {
             project: shared,
             vm,
-            i18n: I18nCatalog::new(),
+            i18n,
             media,
-            audio: DesktopAudioPlayer::open_or_silent(),
+            audio,
             last_audio_cue_seq: 0,
             failed_media_uris: HashSet::new(),
             save_dir,
@@ -100,6 +140,8 @@ impl DesktopPlayerApp {
             progress_tree_open: false,
             backlog_open: false,
             backlog_scroll: 0,
+            settings_open: false,
+            settings,
             last_auto_tick: Instant::now(),
             window: None,
             renderer: None,
@@ -108,6 +150,15 @@ impl DesktopPlayerApp {
         app.sync_audio_state();
         app.save_global_progress();
         app
+    }
+
+    fn save_player_settings(&self) {
+        if fs::create_dir_all(&self.save_dir).is_err() {
+            return;
+        }
+        if let Ok(raw) = serde_json::to_vec_pretty(&self.settings) {
+            let _ = fs::write(self.save_dir.join("player_settings.json"), raw);
+        }
     }
 
     fn save_global_progress(&self) {
@@ -129,6 +180,7 @@ impl DesktopPlayerApp {
             self.i18n.t("hud.tree"),
             self.i18n.t("hud.qsave"),
             self.i18n.t("hud.qload"),
+            self.i18n.t("hud.settings"),
         ];
         let paused_banner = self.i18n.t("hud.paused_badge");
         let prev_hud_hover = self
@@ -176,6 +228,44 @@ impl DesktopPlayerApp {
             });
         } else {
             self.vm.stage_mut().backlog_overlay = None;
+        }
+
+        if self.settings_open {
+            let prev_hover = self
+                .vm
+                .stage()
+                .settings_overlay
+                .as_ref()
+                .and_then(|s| s.hovered_button);
+            self.vm.stage_mut().settings_overlay = Some(SettingsOverlay {
+                title: self.i18n.t("settings.title"),
+                value_rows: vec![
+                    (
+                        self.i18n.t("settings.master_vol"),
+                        format!("{}%", (self.settings.master_volume * 100.0).round() as u32),
+                    ),
+                    (
+                        self.i18n.t("settings.bgm_vol"),
+                        format!("{}%", (self.settings.bgm_volume * 100.0).round() as u32),
+                    ),
+                    (
+                        self.i18n.t("settings.sfx_vol"),
+                        format!("{}%", (self.settings.sfx_volume * 100.0).round() as u32),
+                    ),
+                    (
+                        self.i18n.t("settings.auto_speed"),
+                        format!("{:.1}s", (self.settings.auto_interval_ms as f32) / 1000.0),
+                    ),
+                ],
+                language_label: self.i18n.t("settings.language"),
+                language_button: self.i18n.t("settings.lang_toggle"),
+                resume_button: self.i18n.t("settings.resume"),
+                restart_button: self.i18n.t("settings.restart"),
+                quit_button: self.i18n.t("settings.quit"),
+                hovered_button: prev_hover,
+            });
+        } else {
+            self.vm.stage_mut().settings_overlay = None;
         }
     }
 
@@ -236,11 +326,108 @@ impl DesktopPlayerApp {
         self.backlog_open = !self.backlog_open;
         if self.backlog_open {
             self.progress_tree_open = false;
+            self.settings_open = false;
             self.backlog_scroll = 0;
             self.auto_play = false;
             self.skip_read = false;
             self.vm.stage_mut().ui_hidden = false;
         }
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn toggle_settings(&mut self) {
+        self.settings_open = !self.settings_open;
+        if self.settings_open {
+            self.progress_tree_open = false;
+            self.backlog_open = false;
+            self.auto_play = false;
+            self.skip_read = false;
+            self.vm.stage_mut().ui_hidden = false;
+            self.vm.set_performance_paused(true);
+        } else {
+            self.vm.set_performance_paused(self.paused);
+        }
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn restart_story(&mut self) {
+        let progress = self.vm.global_progress();
+        self.vm = StoryVm::new(Arc::clone(&self.project));
+        self.vm.merge_global_progress(progress);
+        let _ = self.vm.step();
+        self.settings_open = false;
+        self.progress_tree_open = false;
+        self.backlog_open = false;
+        self.auto_play = false;
+        self.skip_read = false;
+        self.paused = false;
+        self.save_global_progress();
+        self.refresh_overlay_state();
+        self.sync_stage_media();
+        self.request_redraw();
+    }
+
+    fn hit_test_settings_button_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.settings_open {
+            return None;
+        }
+        let size = self.window.as_ref()?.inner_size();
+        let rects = compute_settings_button_rects(size.width as f32, size.height as f32);
+        rects.iter().enumerate().find_map(|(idx, r)| {
+            (x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]).then_some(idx)
+        })
+    }
+
+    fn handle_settings_button(&mut self, idx: usize, event_loop: &ActiveEventLoop) {
+        match idx {
+            0 => self.settings.master_volume = (self.settings.master_volume - 0.1).clamp(0.0, 1.0),
+            1 => self.settings.master_volume = (self.settings.master_volume + 0.1).clamp(0.0, 1.0),
+            2 => self.settings.bgm_volume = (self.settings.bgm_volume - 0.1).clamp(0.0, 1.0),
+            3 => self.settings.bgm_volume = (self.settings.bgm_volume + 0.1).clamp(0.0, 1.0),
+            4 => self.settings.sfx_volume = (self.settings.sfx_volume - 0.1).clamp(0.0, 1.0),
+            5 => self.settings.sfx_volume = (self.settings.sfx_volume + 0.1).clamp(0.0, 1.0),
+            6 => {
+                self.settings.auto_interval_ms =
+                    self.settings.auto_interval_ms.saturating_sub(200).max(800);
+            }
+            7 => {
+                self.settings.auto_interval_ms = (self.settings.auto_interval_ms + 200).min(5000);
+            }
+            8 => {
+                let next = if self.settings.locale == "zh-CN" {
+                    "en-US"
+                } else {
+                    "zh-CN"
+                };
+                self.settings.locale = next.to_owned();
+                let _ = self.i18n.set_locale(next);
+            }
+            9 => {
+                self.toggle_settings();
+                return;
+            }
+            10 => {
+                self.restart_story();
+                return;
+            }
+            11 => {
+                self.save_player_settings();
+                self.save_global_progress();
+                event_loop.exit();
+                return;
+            }
+            _ => return,
+        }
+
+        self.audio.set_volumes(
+            self.settings.master_volume,
+            self.settings.bgm_volume,
+            self.settings.sfx_volume,
+            self.settings.sfx_volume,
+        );
+        self.save_player_settings();
         self.refresh_overlay_state();
         self.request_redraw();
     }
@@ -315,6 +502,7 @@ impl DesktopPlayerApp {
             5 => self.toggle_progress_tree(),
             6 => self.quick_save(),
             7 => self.quick_load(),
+            8 => self.toggle_settings(),
             _ => {}
         }
     }
@@ -483,6 +671,7 @@ impl ApplicationHandler for DesktopPlayerApp {
         if self.paused
             || self.progress_tree_open
             || self.backlog_open
+            || self.settings_open
             || !self.vm.stage().active_choices.is_empty()
         {
             event_loop.set_control_flow(ControlFlow::Wait);
@@ -491,12 +680,12 @@ impl ApplicationHandler for DesktopPlayerApp {
 
         let want_skip = self.ctrl_force_skip || (self.skip_read && self.vm.is_next_block_read());
         if self.skip_read && !self.ctrl_force_skip && !self.vm.is_next_block_read() {
-            // 仅快进已读模式遇到未读新剧情自动停下，防止误跳剧透
             self.skip_read = false;
             self.refresh_overlay_state();
             self.request_redraw();
         }
 
+        let auto_interval = Duration::from_millis(self.settings.auto_interval_ms);
         if want_skip {
             let now = Instant::now();
             if now.duration_since(self.last_auto_tick) >= SKIP_ADVANCE_INTERVAL {
@@ -508,13 +697,12 @@ impl ApplicationHandler for DesktopPlayerApp {
             ));
         } else if self.auto_play {
             let now = Instant::now();
-            if now.duration_since(self.last_auto_tick) >= AUTO_ADVANCE_INTERVAL {
+            if now.duration_since(self.last_auto_tick) >= auto_interval {
                 self.last_auto_tick = now;
                 self.advance_story_or_restart();
             }
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                self.last_auto_tick + AUTO_ADVANCE_INTERVAL,
-            ));
+            event_loop
+                .set_control_flow(ControlFlow::WaitUntil(self.last_auto_tick + auto_interval));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
@@ -547,7 +735,16 @@ impl ApplicationHandler for DesktopPlayerApp {
                 self.cursor_pos = [position.x as f32, position.y as f32];
                 let mut dirty = false;
 
-                if self.progress_tree_open {
+                if self.settings_open {
+                    let hovered =
+                        self.hit_test_settings_button_at(self.cursor_pos[0], self.cursor_pos[1]);
+                    if let Some(settings) = &mut self.vm.stage_mut().settings_overlay
+                        && settings.hovered_button != hovered
+                    {
+                        settings.hovered_button = hovered;
+                        dirty = true;
+                    }
+                } else if self.progress_tree_open {
                     let hovered =
                         self.hit_test_tree_node_at(self.cursor_pos[0], self.cursor_pos[1]);
                     if let Some(tree) = &mut self.vm.stage_mut().progress_tree_overlay
@@ -582,7 +779,9 @@ impl ApplicationHandler for DesktopPlayerApp {
                 button: MouseButton::Right,
                 ..
             } => {
-                if self.backlog_open {
+                if self.settings_open {
+                    self.toggle_settings();
+                } else if self.backlog_open {
                     self.toggle_backlog();
                 } else if self.progress_tree_open {
                     self.toggle_progress_tree();
@@ -595,6 +794,14 @@ impl ApplicationHandler for DesktopPlayerApp {
                 button: MouseButton::Left,
                 ..
             } => {
+                if self.settings_open {
+                    if let Some(btn_idx) =
+                        self.hit_test_settings_button_at(self.cursor_pos[0], self.cursor_pos[1])
+                    {
+                        self.handle_settings_button(btn_idx, event_loop);
+                    }
+                    return;
+                }
                 if self.backlog_open {
                     self.toggle_backlog();
                     return;
@@ -678,25 +885,31 @@ impl ApplicationHandler for DesktopPlayerApp {
     }
 }
 
-fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, code: KeyCode) {
+fn handle_key_press(app: &mut DesktopPlayerApp, _event_loop: &ActiveEventLoop, code: KeyCode) {
     match code {
         KeyCode::Escape => {
-            if app.backlog_open {
+            if app.settings_open {
+                app.toggle_settings();
+            } else if app.backlog_open {
                 app.toggle_backlog();
             } else if app.progress_tree_open {
                 app.toggle_progress_tree();
             } else {
-                event_loop.exit();
+                app.toggle_settings();
             }
         }
-        KeyCode::KeyA => app.toggle_auto_play(),
-        KeyCode::KeyS => app.toggle_skip_read(),
-        KeyCode::KeyP => app.toggle_pause(),
-        KeyCode::KeyH => app.toggle_hide_ui(),
-        KeyCode::KeyL => app.toggle_backlog(),
-        KeyCode::KeyF => app.toggle_progress_tree(),
+        KeyCode::KeyO => app.toggle_settings(),
+        KeyCode::KeyA if !app.settings_open => app.toggle_auto_play(),
+        KeyCode::KeyS if !app.settings_open => app.toggle_skip_read(),
+        KeyCode::KeyP if !app.settings_open => app.toggle_pause(),
+        KeyCode::KeyH if !app.settings_open => app.toggle_hide_ui(),
+        KeyCode::KeyL if !app.settings_open => app.toggle_backlog(),
+        KeyCode::KeyF if !app.settings_open => app.toggle_progress_tree(),
         KeyCode::Space | KeyCode::Enter
-            if !app.progress_tree_open && app.vm.stage().active_choices.is_empty() =>
+            if !app.settings_open
+                && !app.backlog_open
+                && !app.progress_tree_open
+                && app.vm.stage().active_choices.is_empty() =>
         {
             if app.vm.stage().ui_hidden {
                 app.toggle_hide_ui();

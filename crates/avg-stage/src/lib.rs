@@ -21,7 +21,7 @@ pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
 pub use renderer::{
     StageGpuRenderer, StageRenderError, compute_choice_button_rects, compute_hud_button_rects,
-    compute_progress_tree_node_rects,
+    compute_progress_tree_node_rects, compute_settings_button_rects,
 };
 use serde::{Deserialize, Serialize};
 pub use texture_cache::{
@@ -123,6 +123,20 @@ pub struct BacklogOverlay {
     pub scroll_offset: usize,
 }
 
+/// 局内系统设置与主菜单弹层状态（音量调节、自动播放间隔、语言热切、重新开始与退出游戏）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsOverlay {
+    pub title: String,
+    /// 4 行数值调节项：`(标签, 当前值显示)`（主音量 / BGM / 语音音效 / 自动间隔）。
+    pub value_rows: Vec<(String, String)>,
+    pub language_label: String,
+    pub language_button: String,
+    pub resume_button: String,
+    pub restart_button: String,
+    pub quit_button: String,
+    pub hovered_button: Option<usize>,
+}
+
 /// 舞台即时视觉快照（供 `wgpu` 渲染器消费及 Rollback 快照快速恢复）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageState {
@@ -167,6 +181,8 @@ pub struct StageState {
     pub progress_tree_overlay: Option<ProgressTreeOverlay>,
     #[serde(default)]
     pub backlog_overlay: Option<BacklogOverlay>,
+    #[serde(default)]
+    pub settings_overlay: Option<SettingsOverlay>,
 }
 
 impl Default for StageState {
@@ -210,6 +226,7 @@ impl StageState {
             hud_overlay: None,
             progress_tree_overlay: None,
             backlog_overlay: None,
+            settings_overlay: None,
         }
     }
 

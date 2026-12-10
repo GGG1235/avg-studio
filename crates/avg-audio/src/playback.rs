@@ -254,6 +254,13 @@ impl DesktopAudioPlayer {
         }
     }
 
+    /// 实时调节主音量、BGM、语音与音效各总线音量（`0.0..=1.0`）。
+    pub fn set_volumes(&self, master: f32, bgm: f32, voice: f32, sfx: f32) {
+        if let Ok(mut guard) = self.mixer.lock() {
+            guard.set_volumes(master, bgm, voice, sfx);
+        }
+    }
+
     /// 自动识别并播放单次角色语音（支持 WAV / OGG Vorbis）。
     pub fn play_voice_bytes(&self, audio_bytes: &[u8]) -> Result<(), AudioAnalysisError> {
         let pcm = decode_audio_auto(audio_bytes)?;
