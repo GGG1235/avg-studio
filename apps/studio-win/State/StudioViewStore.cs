@@ -753,8 +753,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
             {
                 foreach (JsonElement edge in edges.EnumerateArray())
                 {
-                    string from = edge.GetProperty("from_fragment_id").GetString() ?? string.Empty;
-                    string to = edge.GetProperty("to_fragment_id").GetString() ?? string.Empty;
+                    string from = edge.GetProperty("from_fragment").GetString() ?? string.Empty;
+                    string to = edge.GetProperty("to_fragment").GetString() ?? string.Empty;
                     if (positions.TryGetValue(from, out (double X, double Y) p1)
                         && positions.TryGetValue(to, out (double X, double Y) p2))
                     {
