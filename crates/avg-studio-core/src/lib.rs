@@ -9,15 +9,18 @@
 
 pub mod commands;
 pub mod default_shell;
-mod export;
+pub mod diagnostics;
+pub mod export;
 pub mod flow_graph;
 pub mod inspector;
 pub mod script_sync;
+pub mod steam;
 pub mod time_machine;
 
 use avg_ai::align_voice_transcripts;
 use avg_audio::BgmLoopMarker;
 use avg_database::GameDatabase;
+use avg_ext_host::ExtensionHost;
 use avg_i18n::I18nCatalog;
 use avg_schema::{
     AnchorPoint, BlockId, ChapterId, FragmentId, Project, SaveSlot, StoryBlock, VisualUiThemeId,
@@ -27,6 +30,7 @@ use avg_stage::StageState;
 use avg_vm::StoryVm;
 pub use commands::{EditorCommand, StudioDelta, StudioDeltaKind, StudioError, StudioSnapshot};
 use default_shell::build_default_shell_documents;
+use diagnostics::audit_project_performance;
 use flow_graph::{ChapterFlowGraph, analyze_chapter_flow};
 use inspector::compute_inspector_assist;
 use std::collections::BTreeMap;
@@ -34,6 +38,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+use steam::SteamRuntimeClient;
 use time_machine::TimeMachineStore;
 
 /// 内部可逆编辑事务记录。
@@ -76,6 +81,7 @@ pub struct StudioCore {
     database: GameDatabase,
     bgm_loops: BTreeMap<String, BgmLoopMarker>,
     time_machine: TimeMachineStore,
+    extension_host: ExtensionHost,
     undo_stack: Vec<UndoAction>,
     redo_stack: Vec<UndoAction>,
     preview_vm: Option<StoryVm>,
@@ -107,6 +113,7 @@ impl StudioCore {
             database: GameDatabase::with_starter_catalog(),
             bgm_loops: BTreeMap::new(),
             time_machine,
+            extension_host: ExtensionHost::new(),
             undo_stack: Vec::with_capacity(64),
             redo_stack: Vec::with_capacity(32),
             preview_vm: Some(preview_vm),
@@ -199,11 +206,12 @@ impl StudioCore {
                 self.revision += 1;
                 StudioDeltaKind::ProjectSaved { path }
             }
-            EditorCommand::ExportStandalonePackage { output_dir } => {
+            EditorCommand::ExportStandalonePackage { output_dir, target } => {
                 let pak_path = export::export_standalone_package(
                     &self.project,
                     self.project_root_dir.as_deref(),
                     Path::new(&output_dir),
+                    target,
                 )?;
                 self.revision += 1;
                 StudioDeltaKind::PackageExported {
@@ -541,6 +549,25 @@ impl StudioCore {
                     .insert(marker.audio_uri.clone(), marker.clone());
                 self.revision += 1;
                 StudioDeltaKind::BgmLoopMarkerUpdated { marker }
+            }
+            EditorCommand::UpdateSteamConfig { config } => {
+                SteamRuntimeClient::validate_config(&config)
+                    .map_err(StudioError::InvalidSteamConfig)?;
+                self.project.steam = config.clone();
+                self.revision += 1;
+                StudioDeltaKind::SteamConfigUpdated { config }
+            }
+            EditorCommand::RegisterExtensionManifest { manifest } => {
+                let extension_id = manifest.id.clone();
+                self.extension_host.register_manifest(manifest)?;
+                self.revision += 1;
+                StudioDeltaKind::ExtensionRegistered { extension_id }
+            }
+            EditorCommand::RunPerformanceAudit => {
+                let report =
+                    audit_project_performance(&self.project, self.project_root_dir.as_deref());
+                self.revision += 1;
+                StudioDeltaKind::PerformanceAuditCompleted { report }
             }
             EditorCommand::Undo => {
                 let Some(action) = self.undo_stack.pop() else {
@@ -954,6 +981,7 @@ mod tests {
         let export_delta = core
             .dispatch(EditorCommand::ExportStandalonePackage {
                 output_dir: out_dir.to_string_lossy().into_owned(),
+                target: export::ExportTarget::WindowsDesktop,
             })
             .unwrap();
         let StudioDeltaKind::PackageExported { pak_path, .. } = export_delta.payload else {

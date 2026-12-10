@@ -56,7 +56,25 @@ public sealed partial class MainWindow : Window
         var folderDialog = new OpenFolderDialog();
         if (folderDialog.ShowDialog(this) == true)
         {
-            _store.ExportStandalonePackage(folderDialog.FolderName);
+            _store.ExportStandalonePackage(folderDialog.FolderName, "windows_desktop");
+        }
+    }
+
+    private void OnExportMacOsClick(object sender, RoutedEventArgs e)
+    {
+        var folderDialog = new OpenFolderDialog();
+        if (folderDialog.ShowDialog(this) == true)
+        {
+            _store.ExportStandalonePackage(folderDialog.FolderName, "mac_os_app_bundle");
+        }
+    }
+
+    private void OnExportWebClick(object sender, RoutedEventArgs e)
+    {
+        var folderDialog = new OpenFolderDialog();
+        if (folderDialog.ShowDialog(this) == true)
+        {
+            _store.ExportStandalonePackage(folderDialog.FolderName, "web_playable_demo");
         }
     }
 
@@ -134,6 +152,8 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnAddDbItemClick(object sender, RoutedEventArgs e) => _store.AddSampleDatabaseItem();
+
+    private void OnRunVramAuditClick(object sender, RoutedEventArgs e) => _store.RunPerformanceAudit();
 
     private void OnAnchorGridClick(object sender, RoutedEventArgs e)
     {

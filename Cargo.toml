@@ -9,6 +9,7 @@ members = [
     "crates/avg-database",
     "crates/avg-audio",
     "crates/avg-ai",
+    "crates/avg-ext-host",
     "crates/avg-studio-core",
     "crates/avg-ffi",
     "crates/avg-player-desktop",

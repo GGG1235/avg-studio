@@ -8,6 +8,7 @@ license.workspace = true
 avg-ai = { path = "../avg-ai" }
 avg-audio = { path = "../avg-audio" }
 avg-database = { path = "../avg-database" }
+avg-ext-host = { path = "../avg-ext-host" }
 avg-i18n = { path = "../avg-i18n" }
 avg-schema = { path = "../avg-schema" }
 avg-stage = { path = "../avg-stage" }

@@ -138,14 +138,21 @@ final class StudioMacStore {
         }
     }
 
-    func exportStandalonePanel() {
+    func exportStandalonePanel(target: String = "mac_os_app_bundle") {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
-            dispatchCommandObject(["cmd": "export_standalone_package", "output_dir": url.path], reload: false)
+            dispatchCommandObject(
+                ["cmd": "export_standalone_package", "output_dir": url.path, "target": target],
+                reload: false
+            )
         }
+    }
+
+    func runPerformanceAudit() {
+        dispatchCommandObject(["cmd": "run_performance_audit"], reload: false)
     }
 
     func insertStandardBlock(_ kind: String) {
@@ -501,7 +508,9 @@ struct StudioMacApp: App {
                 Button(store.t("menu.file.save_project")) { store.saveProjectPanel() }
                     .keyboardShortcut("s", modifiers: .command)
                 Divider()
-                Button(store.t("menu.file.export_game")) { store.exportStandalonePanel() }
+                Button(store.t("menu.file.export_macos")) { store.exportStandalonePanel(target: "mac_os_app_bundle") }
+                Button(store.t("menu.file.export_game")) { store.exportStandalonePanel(target: "windows_desktop") }
+                Button(store.t("menu.file.export_web")) { store.exportStandalonePanel(target: "web_playable_demo") }
             }
             CommandMenu(store.t("menu.edit")) {
                 Button(store.t("menu.edit.undo")) { store.undo() }
@@ -534,6 +543,7 @@ struct StudioMacApp: App {
             CommandMenu(store.t("menu.tools")) {
                 Button(store.t("menu.tools.snapshot_create")) { store.createTimeMachineSnapshot() }
                 Button(store.t("menu.tools.add_db_item")) { store.addSampleDatabaseItem() }
+                Button(store.t("menu.tools.run_vram_audit")) { store.runPerformanceAudit() }
             }
             CommandMenu(store.t("menu.preview")) {
                 Button(store.t("menu.preview.play_from_start")) { store.playFromStart() }

@@ -15,6 +15,8 @@
         <MenuItem Header="{Binding [menu.file.save_project]}" Click="OnSaveProjectClick" />
         <Separator />
         <MenuItem Header="{Binding [menu.file.export_game]}" Click="OnExportGameClick" />
+        <MenuItem Header="{Binding [menu.file.export_macos]}" Click="OnExportMacOsClick" />
+        <MenuItem Header="{Binding [menu.file.export_web]}" Click="OnExportWebClick" />
         <Separator />
         <MenuItem Header="{Binding [menu.file.exit]}" Click="OnExitClick" />
       </MenuItem>
@@ -54,6 +56,7 @@
         <MenuItem Header="{Binding [menu.tools.export_markdown]}" Click="OnExportMarkdownClick" />
         <Separator />
         <MenuItem Header="{Binding [menu.tools.add_db_item]}" Click="OnAddDbItemClick" />
+        <MenuItem Header="{Binding [menu.tools.run_vram_audit]}" Click="OnRunVramAuditClick" />
       </MenuItem>
       <MenuItem Header="{Binding [menu.preview]}">
         <MenuItem Header="{Binding [menu.preview.play_from_start]}" Click="OnPlayFromStartClick" />

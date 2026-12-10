@@ -216,12 +216,17 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         DispatchAndRefresh(new { cmd = "save_project_file", path = filePath }, reloadList: false);
     }
 
-    public void ExportStandalonePackage(string outputDir)
+    public void ExportStandalonePackage(string outputDir, string target = "windows_desktop")
     {
-        DispatchAndRefresh(new { cmd = "export_standalone_package", output_dir = outputDir }, reloadList: false);
-        _statusBanner = outputDir;
+        DispatchAndRefresh(
+            new { cmd = "export_standalone_package", output_dir = outputDir, target },
+            reloadList: false);
+        _statusBanner = $"{target}: {outputDir}";
         Notify(nameof(StatusText));
     }
+
+    public void RunPerformanceAudit() =>
+        DispatchAndRefresh(new { cmd = "run_performance_audit" }, reloadList: false);
 
     public void InsertStandardBlock(string blockKind)
     {

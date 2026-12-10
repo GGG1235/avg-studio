@@ -1,18 +1,30 @@
-//! 独立桌面游戏包导出流水线（封装 `.avgpak` 加密容器、11 大系统 UI 槽位文档及轻量原生播放器空壳）。
+//! 多平台离线交叉导出管线（Windows 独立桌面包、macOS `.app` Bundle 与 Web WASM 试玩版）。
 
 use crate::commands::StudioError;
 use crate::default_shell::build_default_shell_documents;
 use avg_schema::{Project, StoryBlock};
 use avg_vfs::{AvgpakBuilder, standalone_release_master_key};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 将工程 JSON、11 个系统槽位主题化 Visual UI 文档与本地引用素材打包为加密 `game.avgpak`。
+/// 离线交叉导出目标平台。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportTarget {
+    #[default]
+    WindowsDesktop,
+    MacOsAppBundle,
+    WebPlayableDemo,
+}
+
+/// 按指定目标平台打包加密 `game.avgpak`（含 11 槽位主题 UI 与本地素材）并生成对应平台发行外壳结构。
 pub(crate) fn export_standalone_package(
     project: &Project,
     project_root: Option<&Path>,
     output_dir: &Path,
+    target: ExportTarget,
 ) -> Result<PathBuf, StudioError> {
     fs::create_dir_all(output_dir)?;
 
@@ -21,7 +33,6 @@ pub(crate) fn export_standalone_package(
         serde_json::to_vec_pretty(project).map_err(|err| std::io::Error::other(err.to_string()))?;
     builder.add_file("project.json", project_bytes);
 
-    // 将当前激活主题下的全部 11 个标准系统槽位声明式文档一并加密封入包内。
     for doc in build_default_shell_documents(project.active_theme) {
         let doc_bytes = serde_json::to_vec_pretty(&doc)
             .map_err(|err| std::io::Error::other(err.to_string()))?;
@@ -36,7 +47,6 @@ pub(crate) fn export_standalone_package(
                 collect_asset_uris(&fragment.blocks, &mut referenced_uris);
             }
         }
-
         for uri in referenced_uris {
             let candidate = root.join(&uri);
             if candidate.is_file() {
@@ -46,12 +56,118 @@ pub(crate) fn export_standalone_package(
         }
     }
 
-    let pak_path = output_dir.join("game.avgpak");
     let master_key = standalone_release_master_key();
-    builder.write_to_file(&pak_path, &master_key)?;
-    copy_prebuilt_player_if_present(output_dir, &project.name);
+    let safe_stem = sanitize_bundle_stem(&project.name);
 
-    Ok(pak_path)
+    match target {
+        ExportTarget::WindowsDesktop => {
+            let pak_path = output_dir.join("game.avgpak");
+            builder.write_to_file(&pak_path, &master_key)?;
+            copy_prebuilt_player_if_present(output_dir, &safe_stem, true);
+            write_steam_appid_if_enabled(output_dir, project)?;
+            Ok(pak_path)
+        }
+        ExportTarget::MacOsAppBundle => {
+            let app_dir = output_dir.join(format!("{safe_stem}.app"));
+            let contents = app_dir.join("Contents");
+            let macos_dir = contents.join("MacOS");
+            let res_dir = contents.join("Resources");
+            fs::create_dir_all(&macos_dir)?;
+            fs::create_dir_all(&res_dir)?;
+
+            let pak_path = res_dir.join("game.avgpak");
+            builder.write_to_file(&pak_path, &master_key)?;
+            copy_prebuilt_player_if_present(&macos_dir, &safe_stem, false);
+            write_steam_appid_if_enabled(&macos_dir, project)?;
+
+            let plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>{safe_stem}</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.avgstudio.game.{safe_stem}</string>
+  <key>CFBundleName</key>
+  <string>{}</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+"#,
+                project.name
+            );
+            fs::write(contents.join("Info.plist"), plist)?;
+            Ok(pak_path)
+        }
+        ExportTarget::WebPlayableDemo => {
+            let pak_path = output_dir.join("game.avgpak");
+            builder.write_to_file(&pak_path, &master_key)?;
+
+            let web_manifest = serde_json::json!({
+                "project_id": project.id,
+                "name": project.name,
+                "resolution": project.resolution,
+                "pak": "game.avgpak",
+                "renderer": "wgpu-wasm32"
+            });
+            fs::write(
+                output_dir.join("manifest.json"),
+                serde_json::to_string_pretty(&web_manifest)
+                    .map_err(|err| std::io::Error::other(err.to_string()))?,
+            )?;
+
+            let html = format!(
+                r#"<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{}</title>
+  <style>html,body,canvas{{margin:0;width:100%;height:100%;background:#000;overflow:hidden;}}</style>
+</head>
+<body>
+  <canvas id="avg-stage-canvas" width="{}" height="{}"></canvas>
+  <script type="module">
+    // WebAssembly + WebGPU 运行时挂载入口（读取同目录 manifest.json 与 game.avgpak）。
+    window.__AVG_WEB_MANIFEST__ = "manifest.json";
+  </script>
+</body>
+</html>
+"#,
+                project.name, project.resolution.width, project.resolution.height
+            );
+            fs::write(output_dir.join("index.html"), html)?;
+            Ok(pak_path)
+        }
+    }
+}
+
+fn write_steam_appid_if_enabled(dir: &Path, project: &Project) -> Result<(), StudioError> {
+    if project.steam.enabled
+        && let Some(app_id) = project.steam.app_id
+        && app_id >= 1
+    {
+        fs::write(dir.join("steam_appid.txt"), app_id.to_string())?;
+    }
+    Ok(())
+}
+
+fn sanitize_bundle_stem(project_name: &str) -> String {
+    let safe: String = project_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    if safe.is_empty() {
+        "AVGPlayer".to_owned()
+    } else {
+        safe
+    }
 }
 
 fn collect_asset_uris(blocks: &[StoryBlock], out: &mut BTreeSet<String>) {
@@ -133,8 +249,8 @@ fn collect_asset_uris(blocks: &[StoryBlock], out: &mut BTreeSet<String>) {
     }
 }
 
-fn copy_prebuilt_player_if_present(output_dir: &Path, project_name: &str) {
-    let binary_name = if cfg!(windows) {
+fn copy_prebuilt_player_if_present(output_dir: &Path, safe_stem: &str, windows_target: bool) {
+    let binary_name = if windows_target {
         "avg-player-desktop.exe"
     } else {
         "avg-player-desktop"
@@ -153,19 +269,10 @@ fn copy_prebuilt_player_if_present(output_dir: &Path, project_name: &str) {
         return;
     };
 
-    let safe_stem: String = project_name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    let target_stem = if safe_stem.is_empty() {
-        "AVGPlayer"
+    let target_name = if windows_target {
+        format!("{safe_stem}.exe")
     } else {
-        safe_stem.as_str()
-    };
-    let target_name = if cfg!(windows) {
-        format!("{target_stem}.exe")
-    } else {
-        target_stem.to_owned()
+        safe_stem.to_owned()
     };
     let _ = fs::copy(source_bin, output_dir.join(target_name));
 }

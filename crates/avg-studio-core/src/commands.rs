@@ -1,15 +1,18 @@
 //! 双端原生壳与无头 Studio 核心之间的 CQRS 指令契约与增量状态类型。
 
+use crate::diagnostics::PerformanceAuditReport;
+use crate::export::ExportTarget;
 use crate::flow_graph::ChapterFlowGraph;
 use crate::inspector::InspectorAssistContext;
 use crate::time_machine::{SnapshotMeta, TimeMachineError};
 use avg_ai::{VoiceAlignmentProposal, VoiceTranscriptInput};
 use avg_audio::BgmLoopMarker;
 use avg_database::{DatabaseError, DatabaseRow, GameDatabase};
+use avg_ext_host::{ExtensionError, ExtensionManifest};
 use avg_i18n::I18nError;
 use avg_schema::{
-    AnchorPoint, BlockId, ChapterId, FragmentId, Project, SaveSlot, SchemaError, StoryBlock,
-    VisualUiDocument, VisualUiThemeId,
+    AnchorPoint, BlockId, ChapterId, FragmentId, Project, SaveSlot, SchemaError, SteamConfig,
+    StoryBlock, VisualUiDocument, VisualUiThemeId,
 };
 use avg_stage::StageState;
 use avg_vfs::VfsError;
@@ -37,6 +40,12 @@ pub enum StudioError {
 
     #[error(transparent)]
     TimeMachine(#[from] TimeMachineError),
+
+    #[error(transparent)]
+    Extension(#[from] ExtensionError),
+
+    #[error("invalid steam config: {0}")]
+    InvalidSteamConfig(String),
 
     #[error("project file io error: {0}")]
     Io(#[from] std::io::Error),
@@ -73,6 +82,8 @@ pub enum EditorCommand {
     },
     ExportStandalonePackage {
         output_dir: String,
+        #[serde(default)]
+        target: ExportTarget,
     },
     SetLocale {
         locale: String,
@@ -161,6 +172,16 @@ pub enum EditorCommand {
     SetBgmLoopMarker {
         marker: BgmLoopMarker,
     },
+    /// 更新工程级 Steamworks 商业发行配置并做 App ID 合法性校验。
+    UpdateSteamConfig {
+        config: SteamConfig,
+    },
+    /// 校验并注册第三方沙箱扩展清单（强制命名空间隔离）。
+    RegisterExtensionManifest {
+        manifest: ExtensionManifest,
+    },
+    /// 执行静态显存（VRAM）预算与缺失磁盘素材诊断。
+    RunPerformanceAudit,
     Undo,
     Redo,
 }
@@ -230,6 +251,15 @@ pub enum StudioDeltaKind {
     },
     BgmLoopMarkerUpdated {
         marker: BgmLoopMarker,
+    },
+    SteamConfigUpdated {
+        config: SteamConfig,
+    },
+    ExtensionRegistered {
+        extension_id: String,
+    },
+    PerformanceAuditCompleted {
+        report: PerformanceAuditReport,
     },
     NoOp,
 }

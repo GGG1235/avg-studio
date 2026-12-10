@@ -201,6 +201,16 @@ pub struct PerformanceSegment {
     pub paused: bool,
 }
 
+/// Steam 商业发行集成配置（按项目显式开启，未开启或离线环境下所有调用均无错降级）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SteamConfig {
+    pub enabled: bool,
+    pub app_id: Option<u32>,
+    pub cloud_saves: bool,
+    pub overlay_auto_pause: bool,
+    pub screenshots: bool,
+}
+
 /// AVG 工程顶层聚合根。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -209,6 +219,8 @@ pub struct Project {
     pub resolution: Resolution,
     #[serde(default)]
     pub active_theme: VisualUiThemeId,
+    #[serde(default)]
+    pub steam: SteamConfig,
     pub initial_variables: BTreeMap<String, VariableValue>,
     pub system_bindings: BTreeMap<SystemSlot, String>,
     #[serde(default)]
@@ -279,6 +291,7 @@ impl Project {
                 height: 1080,
             },
             active_theme: VisualUiThemeId::ModernMinimal,
+            steam: SteamConfig::default(),
             initial_variables: BTreeMap::new(),
             system_bindings,
             action_bindings,
