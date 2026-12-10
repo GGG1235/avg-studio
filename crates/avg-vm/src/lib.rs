@@ -12,7 +12,9 @@ use avg_schema::{
     FragmentCallFrame, FragmentId, PerformanceSegment, Project, SaveSlot, StoryBlock,
     TimelineKeyframe, VariableValue,
 };
-use avg_stage::{ActiveChoiceButton, ActiveFloatingText, ProgressTreeNode, StageState};
+use avg_stage::{
+    ActiveChoiceButton, ActiveFloatingText, BacklogEntry, ProgressTreeNode, StageState,
+};
 pub use lookahead::{DEFAULT_LOOKAHEAD_BLOCKS, collect_lookahead_assets};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -101,6 +103,7 @@ pub struct StoryVm {
     rollback_history: VecDeque<RollbackFrame>,
     visited_blocks: BTreeSet<BlockId>,
     visited_fragments: BTreeSet<FragmentId>,
+    dialogue_history: VecDeque<BacklogEntry>,
 }
 
 impl StoryVm {
@@ -130,6 +133,7 @@ impl StoryVm {
             rollback_history: VecDeque::with_capacity(64),
             visited_blocks: BTreeSet::new(),
             visited_fragments,
+            dialogue_history: VecDeque::with_capacity(64),
             project,
         }
     }
@@ -148,6 +152,11 @@ impl StoryVm {
 
     pub fn rollback_len(&self) -> usize {
         self.rollback_history.len()
+    }
+
+    /// 获取当前已累计的历史对话记录（供局内 Backlog 历史回看弹层展示，最多保留 200 条）。
+    pub fn dialogue_history(&self) -> &VecDeque<BacklogEntry> {
+        &self.dialogue_history
     }
 
     /// 判断当前游标处的下一条积木是否已在历史周目中读过（用于“仅快进已读”逻辑）。
@@ -520,6 +529,14 @@ impl StoryVm {
         Ok(self.step())
     }
 
+    fn push_dialogue_history(&mut self, speaker: Option<String>, text: String) {
+        if self.dialogue_history.len() >= 200 {
+            self.dialogue_history.pop_front();
+        }
+        self.dialogue_history
+            .push_back(BacklogEntry { speaker, text });
+    }
+
     fn capture_rollback_frame(&mut self) {
         if self.rollback_history.len() >= MAX_ROLLBACK_FRAMES {
             self.rollback_history.pop_front();
@@ -544,6 +561,7 @@ impl StoryVm {
                 voice_uri,
                 ..
             } => {
+                self.push_dialogue_history(Some(speaker.clone()), text.clone());
                 self.stage
                     .set_dialogue_line(Some(speaker.clone()), text.clone());
                 self.stage.reveal_all_glyphs();
@@ -558,6 +576,7 @@ impl StoryVm {
                 })
             }
             StoryBlock::Narration { id, text } => {
+                self.push_dialogue_history(None, text.clone());
                 self.stage.set_dialogue_line(None, text.clone());
                 self.stage.reveal_all_glyphs();
                 Some(VmStepOutcome::WaitingForAdvance {

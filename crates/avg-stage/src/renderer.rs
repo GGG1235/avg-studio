@@ -593,20 +593,28 @@ impl StageGpuRenderer {
 
         if !state.ui_hidden {
             for ft in &state.floating_texts {
-                let fx = (ft.x_percent / 100.0) * w - 180.0;
-                let fy = (ft.y_percent / 100.0) * h - 22.0;
+                let ft_w = ((ft.text.chars().count() as f32) * 20.0 + 56.0).clamp(220.0, w * 0.72);
+                let ft_h = 40.0;
+                let fx = ((ft.x_percent / 100.0) * w - ft_w * 0.5)
+                    .clamp(12.0, (w - ft_w - 12.0).max(12.0));
+                let fy = ((ft.y_percent / 100.0) * h - ft_h * 0.5)
+                    .clamp(12.0, (h - ft_h - 12.0).max(12.0));
+                let ft_rect = [fx, fy, ft_w, ft_h];
                 self.push_glass_panel(
-                    [fx.max(12.0), fy.max(12.0), 360.0, 44.0],
+                    ft_rect,
                     (corner_r * 0.75).max(8.0),
                     0.22,
                     [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.80],
                 );
-                self.push_ephemeral_text(
+                self.push_sized_clipped_text(
                     &ft.text,
-                    (fx + 20.0).max(26.0),
-                    (fy + 8.0).max(18.0),
-                    320,
+                    ft_rect,
+                    16.0,
+                    8.0,
+                    19.0,
+                    24.0,
                     [0.98, 0.96, 0.92, 1.0],
+                    true,
                 );
             }
         }
@@ -644,12 +652,13 @@ impl StageGpuRenderer {
             if let Some(spk) = &dlg.speaker
                 && !spk.is_empty()
             {
-                let plate_w = ((spk.chars().count() as f32) * 20.0 + 44.0).clamp(104.0, 260.0);
-                let plate_h = 36.0;
+                let plate_w = ((spk.chars().count() as f32) * 16.0 + 44.0).clamp(96.0, 260.0);
+                let plate_h = 34.0;
                 let plate_x = box_x + 18.0;
                 let plate_y = (box_y - plate_h + 6.0).max(8.0);
+                let plate_rect = [plate_x, plate_y, plate_w, plate_h];
                 self.push_glass_panel(
-                    [plate_x, plate_y, plate_w, plate_h],
+                    plate_rect,
                     (corner_r * 0.65).clamp(6.0, 14.0),
                     0.30,
                     [
@@ -659,20 +668,23 @@ impl StageGpuRenderer {
                         0.94,
                     ],
                 );
-                self.push_ephemeral_text(
+                self.push_sized_clipped_text(
                     spk,
-                    plate_x + 18.0,
-                    plate_y + 4.0,
-                    (plate_w - 28.0).max(36.0) as u32,
+                    plate_rect,
+                    12.0,
+                    6.0,
+                    17.0,
+                    22.0,
                     [1.0, 1.0, 1.0, 1.0],
+                    true,
                 );
             }
 
             self.display_line_scratch.clear();
             self.display_line_scratch.push_str(&dlg.text);
 
-            let text_pad_x = 28.0;
-            let text_pad_y = 22.0;
+            let text_pad_x = 26.0;
+            let text_pad_y = 20.0;
             let shaped = self.typography.shape_or_reuse(
                 &self.display_line_scratch,
                 box_x + text_pad_x,
@@ -685,6 +697,11 @@ impl StageGpuRenderer {
             for &g in shaped.iter().take(visible_limit) {
                 if self.instance_scratch.len() >= MAX_STAGE_QUADS {
                     break;
+                }
+                if g.screen_x + g.width_px > box_x + box_w - 14.0
+                    || g.screen_y + g.height_px > box_y + box_h - 10.0
+                {
+                    continue;
                 }
                 self.instance_scratch.push(QuadInstance {
                     rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
@@ -759,17 +776,20 @@ impl StageGpuRenderer {
                     choice.label
                 );
                 let choice_text = self.display_line_scratch.clone();
-                self.push_ephemeral_text(
+                self.push_sized_clipped_text(
                     &choice_text,
-                    rect[0] + 24.0,
-                    rect[1] + 10.0,
-                    (rect[2] - 38.0).max(48.0) as u32,
+                    *rect,
+                    22.0,
+                    12.0,
+                    20.0,
+                    26.0,
                     label_rgba,
+                    false,
                 );
             }
         }
 
-        // 7. 播放器底部圆角毛玻璃快捷 HUD 工具条（可由 ui_skin.hud_visible 控制显隐）
+        // 7. 播放器底部圆角毛玻璃快捷 HUD 工具条（14.5px 精致字号 + 水平居中 + 严格框内裁剪）
         if !hide_hud
             && skin.hud_visible
             && let Some(hud) = &state.hud_overlay
@@ -794,28 +814,32 @@ impl StageGpuRenderer {
                 };
                 self.push_glass_panel(
                     *rect,
-                    (corner_r * 0.6).clamp(4.0, 12.0),
+                    (corner_r * 0.55).clamp(4.0, 10.0),
                     if is_hovered { 0.30 } else { 0.18 },
                     bg_rgba,
                 );
-                self.push_ephemeral_text(
+                self.push_sized_clipped_text(
                     label,
-                    rect[0] + 10.0,
-                    rect[1] + 4.0,
-                    (rect[2] - 12.0).max(24.0) as u32,
+                    *rect,
+                    6.0,
+                    6.0,
+                    14.5,
+                    18.0,
                     if is_active {
                         [1.0, 1.0, 1.0, 1.0]
                     } else {
                         [dlg_text_rgb[0], dlg_text_rgb[1], dlg_text_rgb[2], 0.96]
                     },
+                    true,
                 );
             }
 
             if hud.paused && !hud.paused_banner.is_empty() {
                 let bw = 340.0_f32.min(w * 0.7);
                 let bx = (w - bw) * 0.5;
+                let banner_rect = [bx, 20.0, bw, 38.0];
                 self.push_glass_panel(
-                    [bx, 22.0, bw, 42.0],
+                    banner_rect,
                     12.0,
                     0.30,
                     [
@@ -825,12 +849,15 @@ impl StageGpuRenderer {
                         0.94,
                     ],
                 );
-                self.push_ephemeral_text(
+                self.push_sized_clipped_text(
                     &hud.paused_banner,
-                    bx + 20.0,
-                    29.0,
-                    (bw - 28.0).max(48.0) as u32,
+                    banner_rect,
+                    14.0,
+                    8.0,
+                    16.0,
+                    22.0,
                     [1.0, 1.0, 1.0, 1.0],
+                    true,
                 );
             }
         }
@@ -843,24 +870,22 @@ impl StageGpuRenderer {
                 [0.05, 0.06, 0.09, 0.88],
                 0.0,
             );
-            self.push_quad(
-                [24.0, 20.0, w - 48.0, 44.0],
-                [0.0, 0.0, 0.0, 0.0],
-                [0.12, 0.14, 0.20, 0.92],
-                0.0,
+            let header_rect = [24.0, 20.0, (w - 48.0).max(120.0), 42.0];
+            self.push_glass_panel(
+                header_rect,
+                10.0,
+                0.24,
+                [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.94],
             );
-            self.push_quad(
-                [24.0, 62.0, w - 48.0, 2.0],
-                [0.0, 0.0, 0.0, 0.0],
-                [0.95, 0.36, 0.40, 0.90],
-                0.0,
-            );
-            self.push_ephemeral_text(
+            self.push_sized_clipped_text(
                 &tree.title,
-                40.0,
-                28.0,
-                (w - 80.0).max(64.0) as u32,
+                header_rect,
+                16.0,
+                10.0,
+                16.5,
+                22.0,
                 [0.96, 0.97, 1.0, 1.0],
+                false,
             );
 
             let rects = compute_progress_tree_node_rects(&tree.nodes, w, h);
@@ -939,20 +964,134 @@ impl StageGpuRenderer {
                     [0.52, 0.56, 0.64, 0.80]
                 };
 
-                self.push_quad(*rect, [0.0, 0.0, 0.0, 0.0], card_bg, 0.0);
-                self.push_quad(
-                    [rect[0], rect[1], 5.0, rect[3]],
-                    [0.0, 0.0, 0.0, 0.0],
+                self.push_glass_panel(
+                    *rect,
+                    (corner_r * 0.75).clamp(6.0, 14.0),
+                    if is_hovered { 0.34 } else { 0.18 },
+                    card_bg,
+                );
+                self.push_glass_panel(
+                    [rect[0] + 6.0, rect[1] + 10.0, 4.0, rect[3] - 20.0],
+                    2.0,
+                    0.12,
                     bar_rgba,
-                    0.0,
                 );
-                self.push_ephemeral_text(
+                self.push_sized_clipped_text(
                     &node.label,
-                    rect[0] + 14.0,
-                    rect[1] + 14.0,
-                    (rect[2] - 20.0).max(40.0) as u32,
+                    *rect,
+                    16.0,
+                    18.0,
+                    16.0,
+                    22.0,
                     txt_rgba,
+                    false,
                 );
+            }
+        }
+
+        // 9. 历史对话回看（Backlog）全屏磨砂弹层
+        if let Some(backlog) = &state.backlog_overlay {
+            self.push_quad(
+                [0.0, 0.0, w, h],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.04, 0.05, 0.08, 0.90],
+                0.0,
+            );
+            let header_rect = [28.0, 20.0, (w - 56.0).max(120.0), 42.0];
+            self.push_glass_panel(
+                header_rect,
+                10.0,
+                0.24,
+                [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.94],
+            );
+            self.push_sized_clipped_text(
+                &backlog.title,
+                header_rect,
+                16.0,
+                10.0,
+                16.5,
+                22.0,
+                [0.96, 0.97, 1.0, 1.0],
+                false,
+            );
+
+            if backlog.entries.is_empty() {
+                let empty_rect = [w * 0.25, h * 0.44, w * 0.5, 44.0];
+                self.push_sized_clipped_text(
+                    &backlog.empty_hint,
+                    empty_rect,
+                    12.0,
+                    10.0,
+                    18.0,
+                    24.0,
+                    [0.65, 0.70, 0.78, 0.90],
+                    true,
+                );
+            } else {
+                let row_h = 84.0;
+                let row_gap = 10.0;
+                let area_top = 76.0;
+                let area_h = (h - area_top - 24.0).max(row_h);
+                let visible_rows = ((area_h / (row_h + row_gap)).floor() as usize).max(1);
+                let total = backlog.entries.len();
+                let end_idx = total.saturating_sub(backlog.scroll_offset);
+                let start_idx = end_idx.saturating_sub(visible_rows);
+
+                for (slot, entry) in backlog.entries[start_idx..end_idx].iter().enumerate() {
+                    let ry = area_top + (slot as f32) * (row_h + row_gap);
+                    let row_rect = [36.0, ry, (w - 72.0).max(160.0), row_h];
+                    self.push_glass_panel(
+                        row_rect,
+                        10.0,
+                        0.18,
+                        [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.84],
+                    );
+
+                    if let Some(spk) = &entry.speaker
+                        && !spk.is_empty()
+                    {
+                        let spk_w = ((spk.chars().count() as f32) * 14.0 + 30.0).clamp(72.0, 180.0);
+                        let spk_rect = [row_rect[0] + 14.0, ry + 10.0, spk_w, 24.0];
+                        self.push_glass_panel(
+                            spk_rect,
+                            6.0,
+                            0.22,
+                            [
+                                accent_rgb[0] * 0.85,
+                                accent_rgb[1] * 0.85,
+                                accent_rgb[2] * 0.85,
+                                0.90,
+                            ],
+                        );
+                        self.push_sized_clipped_text(
+                            spk,
+                            spk_rect,
+                            8.0,
+                            3.0,
+                            13.5,
+                            18.0,
+                            [1.0, 1.0, 1.0, 1.0],
+                            true,
+                        );
+                    }
+
+                    let body_rect = [
+                        row_rect[0] + 14.0,
+                        ry + 38.0,
+                        row_rect[2] - 28.0,
+                        row_h - 44.0,
+                    ];
+                    self.push_sized_clipped_text(
+                        &entry.text,
+                        body_rect,
+                        2.0,
+                        2.0,
+                        16.5,
+                        22.0,
+                        [dlg_text_rgb[0], dlg_text_rgb[1], dlg_text_rgb[2], 0.96],
+                        false,
+                    );
+                }
             }
         }
 
@@ -1002,16 +1141,66 @@ impl StageGpuRenderer {
         self.instance_scratch.len() as u32
     }
 
-    fn push_ephemeral_text(&mut self, text: &str, x: f32, y: f32, max_w: u32, color: [f32; 4]) {
-        self.typography
-            .shape_ephemeral_into(text, x, y, max_w, &mut self.ephemeral_glyphs_scratch);
+    #[allow(clippy::too_many_arguments)]
+    fn push_sized_clipped_text(
+        &mut self,
+        text: &str,
+        rect: [f32; 4],
+        pad_x: f32,
+        pad_y: f32,
+        font_size_px: f32,
+        line_height_px: f32,
+        color: [f32; 4],
+        center_x: bool,
+    ) {
+        let avail_w = (rect[2] - pad_x * 2.0).max(16.0);
+        let avail_h = (rect[3] - pad_y * 2.0).max(14.0);
+        self.typography.shape_ephemeral_sized_into(
+            text,
+            rect[0] + pad_x,
+            rect[1] + pad_y,
+            font_size_px,
+            line_height_px,
+            avail_w as u32,
+            avail_h,
+            &mut self.ephemeral_glyphs_scratch,
+        );
+
+        let shift_x = if center_x && !self.ephemeral_glyphs_scratch.is_empty() {
+            let min_x = self
+                .ephemeral_glyphs_scratch
+                .iter()
+                .map(|g| g.screen_x)
+                .fold(f32::INFINITY, f32::min);
+            let max_x = self
+                .ephemeral_glyphs_scratch
+                .iter()
+                .map(|g| g.screen_x + g.width_px)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let text_w = (max_x - min_x).max(0.0);
+            ((rect[0] + (rect[2] - text_w) * 0.5) - min_x).max(0.0)
+        } else {
+            0.0
+        };
+
+        let clip_right = rect[0] + rect[2] - 2.0;
+        let clip_bottom = rect[1] + rect[3] - 2.0;
         let glyph_start = self.instance_scratch.len() as u32;
         for &g in &self.ephemeral_glyphs_scratch {
             if self.instance_scratch.len() >= MAX_STAGE_QUADS {
                 break;
             }
+            let gx = g.screen_x + shift_x;
+            let gy = g.screen_y;
+            if gx < rect[0] + 1.0
+                || gx + g.width_px > clip_right
+                || gy < rect[1] + 1.0
+                || gy + g.height_px > clip_bottom
+            {
+                continue;
+            }
             self.instance_scratch.push(QuadInstance {
-                rect_px: [g.screen_x, g.screen_y, g.width_px, g.height_px],
+                rect_px: [gx, gy, g.width_px, g.height_px],
                 uv_rect: [g.u0, g.v0, g.u_width, g.v_height],
                 color,
                 mode: 1.0,
@@ -1146,9 +1335,9 @@ pub fn compute_hud_button_rects(count: usize, w: f32, h: f32) -> Vec<[f32; 4]> {
     if count == 0 {
         return Vec::new();
     }
-    let btn_w = (w * 0.068).clamp(64.0, 96.0);
-    let btn_h = 32.0;
-    let gap = 8.0;
+    let btn_w = (w * 0.068).clamp(68.0, 90.0);
+    let btn_h = 30.0;
+    let gap = 7.0;
     let total_w = (count as f32) * btn_w + ((count.saturating_sub(1)) as f32) * gap;
     let start_x = (w - w * 0.05 - total_w).max(12.0);
     let y = (h - btn_h - 10.0).max(8.0);
@@ -1225,7 +1414,7 @@ fn compute_dialogue_rect(style: DialogueStyleKind, w: f32, h: f32) -> (f32, f32,
     match style {
         DialogueStyleKind::BottomAdv | DialogueStyleKind::HandwrittenNote => {
             let m = w * 0.05;
-            (m, h * 0.68, (w - m * 2.0).max(64.0), (h * 0.26).max(48.0))
+            (m, h * 0.66, (w - m * 2.0).max(64.0), (h * 0.24).max(48.0))
         }
         DialogueStyleKind::CinematicCentered => {
             let m = w * 0.14;

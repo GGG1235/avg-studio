@@ -84,7 +84,7 @@ impl TypographyAtlas {
     }
 
     fn with_font_system(mut font_system: FontSystem) -> Self {
-        let line_buffer = Buffer::new(&mut font_system, Metrics::new(28.0, 38.0));
+        let line_buffer = Buffer::new(&mut font_system, Metrics::new(24.0, 34.0));
         Self {
             font_system,
             swash_cache: SwashCache::new(),
@@ -122,6 +122,8 @@ impl TypographyAtlas {
             return &self.shaped_glyphs;
         }
 
+        self.line_buffer
+            .set_metrics(&mut self.font_system, Metrics::new(24.0, 34.0));
         self.line_buffer
             .set_wrap(&mut self.font_system, Wrap::WordOrGlyph);
         self.line_buffer.set_size(
@@ -168,7 +170,7 @@ impl TypographyAtlas {
         &self.shaped_glyphs
     }
 
-    /// 针对分支选项按钮、角色名牌等短文本执行轻量排版并复用同一 GPU 字形图集（不覆盖主对话框缓存）。
+    /// 针对分支选项按钮、角色名牌、HUD 胶囊、进度树与历史回看等短文本执行按字号排版并复用共享 GPU 字形图集。
     pub fn shape_ephemeral_into(
         &mut self,
         text: &str,
@@ -177,17 +179,46 @@ impl TypographyAtlas {
         max_width_px: u32,
         out: &mut Vec<PositionedGlyph>,
     ) {
+        self.shape_ephemeral_sized_into(
+            text,
+            origin_x,
+            origin_y,
+            20.0,
+            26.0,
+            max_width_px,
+            120.0,
+            out,
+        );
+    }
+
+    /// 按显式字号与行高排版短文本，严格避免大字号溢出小按钮或卡片边界。
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape_ephemeral_sized_into(
+        &mut self,
+        text: &str,
+        origin_x: f32,
+        origin_y: f32,
+        font_size_px: f32,
+        line_height_px: f32,
+        max_width_px: u32,
+        max_height_px: f32,
+        out: &mut Vec<PositionedGlyph>,
+    ) {
         out.clear();
         if text.is_empty() {
             return;
         }
 
+        self.line_buffer.set_metrics(
+            &mut self.font_system,
+            Metrics::new(font_size_px, line_height_px),
+        );
         self.line_buffer
             .set_wrap(&mut self.font_system, Wrap::WordOrGlyph);
         self.line_buffer.set_size(
             &mut self.font_system,
             Some(max_width_px as f32),
-            Some(120.0),
+            Some(max_height_px),
         );
         self.line_buffer.set_text(
             &mut self.font_system,

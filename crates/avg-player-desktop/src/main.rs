@@ -11,8 +11,8 @@ use avg_audio::DesktopAudioPlayer;
 use avg_i18n::I18nCatalog;
 use avg_schema::{FragmentId, Project, SaveSlot, parse_project_json};
 use avg_stage::{
-    PlayerHudOverlay, ProgressTreeOverlay, StageGpuRenderer, compute_choice_button_rects,
-    compute_hud_button_rects, compute_progress_tree_node_rects,
+    BacklogOverlay, PlayerHudOverlay, ProgressTreeOverlay, StageGpuRenderer,
+    compute_choice_button_rects, compute_hud_button_rects, compute_progress_tree_node_rects,
 };
 use avg_vfs::{AvgpakArchive, standalone_release_master_key};
 use avg_vm::{GlobalPlayProgress, StoryVm, VmStepOutcome};
@@ -64,6 +64,8 @@ struct DesktopPlayerApp {
     ctrl_force_skip: bool,
     paused: bool,
     progress_tree_open: bool,
+    backlog_open: bool,
+    backlog_scroll: usize,
     last_auto_tick: Instant,
     window: Option<Arc<Window>>,
     renderer: Option<StageGpuRenderer>,
@@ -96,6 +98,8 @@ impl DesktopPlayerApp {
             ctrl_force_skip: false,
             paused: false,
             progress_tree_open: false,
+            backlog_open: false,
+            backlog_scroll: 0,
             last_auto_tick: Instant::now(),
             window: None,
             renderer: None,
@@ -121,6 +125,7 @@ impl DesktopPlayerApp {
             self.i18n.t("hud.skip"),
             self.i18n.t("hud.pause"),
             self.i18n.t("hud.hide"),
+            self.i18n.t("hud.history"),
             self.i18n.t("hud.tree"),
             self.i18n.t("hud.qsave"),
             self.i18n.t("hud.qload"),
@@ -157,6 +162,20 @@ impl DesktopPlayerApp {
             });
         } else {
             self.vm.stage_mut().progress_tree_overlay = None;
+        }
+
+        if self.backlog_open {
+            let entries: Vec<_> = self.vm.dialogue_history().iter().cloned().collect();
+            let max_scroll = entries.len().saturating_sub(1);
+            self.backlog_scroll = self.backlog_scroll.min(max_scroll);
+            self.vm.stage_mut().backlog_overlay = Some(BacklogOverlay {
+                title: self.i18n.t("hud.history_title"),
+                empty_hint: self.i18n.t("hud.history_empty"),
+                entries,
+                scroll_offset: self.backlog_scroll,
+            });
+        } else {
+            self.vm.stage_mut().backlog_overlay = None;
         }
     }
 
@@ -204,6 +223,20 @@ impl DesktopPlayerApp {
     fn toggle_progress_tree(&mut self) {
         self.progress_tree_open = !self.progress_tree_open;
         if self.progress_tree_open {
+            self.backlog_open = false;
+            self.auto_play = false;
+            self.skip_read = false;
+            self.vm.stage_mut().ui_hidden = false;
+        }
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn toggle_backlog(&mut self) {
+        self.backlog_open = !self.backlog_open;
+        if self.backlog_open {
+            self.progress_tree_open = false;
+            self.backlog_scroll = 0;
             self.auto_play = false;
             self.skip_read = false;
             self.vm.stage_mut().ui_hidden = false;
@@ -278,9 +311,10 @@ impl DesktopPlayerApp {
             1 => self.toggle_skip_read(),
             2 => self.toggle_pause(),
             3 => self.toggle_hide_ui(),
-            4 => self.toggle_progress_tree(),
-            5 => self.quick_save(),
-            6 => self.quick_load(),
+            4 => self.toggle_backlog(),
+            5 => self.toggle_progress_tree(),
+            6 => self.quick_save(),
+            7 => self.quick_load(),
             _ => {}
         }
     }
@@ -446,7 +480,11 @@ impl ApplicationHandler for DesktopPlayerApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.paused || self.progress_tree_open || !self.vm.stage().active_choices.is_empty() {
+        if self.paused
+            || self.progress_tree_open
+            || self.backlog_open
+            || !self.vm.stage().active_choices.is_empty()
+        {
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }
@@ -544,7 +582,9 @@ impl ApplicationHandler for DesktopPlayerApp {
                 button: MouseButton::Right,
                 ..
             } => {
-                if self.progress_tree_open {
+                if self.backlog_open {
+                    self.toggle_backlog();
+                } else if self.progress_tree_open {
                     self.toggle_progress_tree();
                 } else {
                     self.toggle_hide_ui();
@@ -555,6 +595,10 @@ impl ApplicationHandler for DesktopPlayerApp {
                 button: MouseButton::Left,
                 ..
             } => {
+                if self.backlog_open {
+                    self.toggle_backlog();
+                    return;
+                }
                 if self.vm.stage().ui_hidden {
                     self.toggle_hide_ui();
                     return;
@@ -599,11 +643,19 @@ impl ApplicationHandler for DesktopPlayerApp {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let scrolled_up = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y > 0.0,
-                    MouseScrollDelta::PixelDelta(pos) => pos.y > 0.0,
+                let delta_y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(pos) => pos.y as f32,
                 };
-                if scrolled_up && !self.progress_tree_open {
+                if self.backlog_open {
+                    if delta_y > 0.0 {
+                        self.backlog_scroll = self.backlog_scroll.saturating_add(1);
+                    } else if delta_y < 0.0 {
+                        self.backlog_scroll = self.backlog_scroll.saturating_sub(1);
+                    }
+                    self.refresh_overlay_state();
+                    self.request_redraw();
+                } else if delta_y > 0.0 && !self.progress_tree_open {
                     rollback_once(self);
                 }
             }
@@ -629,7 +681,9 @@ impl ApplicationHandler for DesktopPlayerApp {
 fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, code: KeyCode) {
     match code {
         KeyCode::Escape => {
-            if app.progress_tree_open {
+            if app.backlog_open {
+                app.toggle_backlog();
+            } else if app.progress_tree_open {
                 app.toggle_progress_tree();
             } else {
                 event_loop.exit();
@@ -639,6 +693,7 @@ fn handle_key_press(app: &mut DesktopPlayerApp, event_loop: &ActiveEventLoop, co
         KeyCode::KeyS => app.toggle_skip_read(),
         KeyCode::KeyP => app.toggle_pause(),
         KeyCode::KeyH => app.toggle_hide_ui(),
+        KeyCode::KeyL => app.toggle_backlog(),
         KeyCode::KeyF => app.toggle_progress_tree(),
         KeyCode::Space | KeyCode::Enter
             if !app.progress_tree_open && app.vm.stage().active_choices.is_empty() =>

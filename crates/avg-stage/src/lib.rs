@@ -107,6 +107,22 @@ pub struct ProgressTreeOverlay {
     pub hovered_node: Option<usize>,
 }
 
+/// 历史对话回看（Backlog）单条台词记录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacklogEntry {
+    pub speaker: Option<String>,
+    pub text: String,
+}
+
+/// 局内全屏毛玻璃历史对话回看（Backlog）弹层状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacklogOverlay {
+    pub title: String,
+    pub empty_hint: String,
+    pub entries: Vec<BacklogEntry>,
+    pub scroll_offset: usize,
+}
+
 /// 舞台即时视觉快照（供 `wgpu` 渲染器消费及 Rollback 快照快速恢复）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageState {
@@ -149,6 +165,8 @@ pub struct StageState {
     pub hud_overlay: Option<PlayerHudOverlay>,
     #[serde(default)]
     pub progress_tree_overlay: Option<ProgressTreeOverlay>,
+    #[serde(default)]
+    pub backlog_overlay: Option<BacklogOverlay>,
 }
 
 impl Default for StageState {
@@ -191,6 +209,7 @@ impl StageState {
             ui_hidden: false,
             hud_overlay: None,
             progress_tree_overlay: None,
+            backlog_overlay: None,
         }
     }
 
