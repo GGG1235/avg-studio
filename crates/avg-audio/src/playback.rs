@@ -12,6 +12,10 @@ use tinyaudio::prelude::{OutputDevice, OutputDeviceParameters, run_output_device
 pub const OUTPUT_SAMPLE_RATE_HZ: usize = 44_100;
 const OUTPUT_CHANNELS: usize = 2;
 const CALLBACK_CHANNEL_SAMPLE_COUNT: usize = 1024;
+/// BGM 淡入步进（约 120 ms 完成从 0 到 1 的平滑淡入，消除切歌爆音）。
+const BGM_FADE_IN_STEP: f32 = 1.0 / ((OUTPUT_SAMPLE_RATE_HZ as f32) * 0.12);
+/// BGM 淡出步进（约 300 ms 完成从当前增益到 0 的平滑淡出）。
+const BGM_FADE_OUT_STEP: f32 = 1.0 / ((OUTPUT_SAMPLE_RATE_HZ as f32) * 0.30);
 
 struct TrackCursor {
     samples: Vec<f32>,
@@ -78,10 +82,12 @@ impl TrackCursor {
     }
 }
 
-/// 独立可测的三轨软件混音器（BGM 循环轨 + 角色语音轨 + 界面音效轨）。
+/// 独立可测的三轨软件混音器（BGM 淡入淡出循环轨 + 角色语音轨 + 界面音效轨）。
 pub struct AudioMixer {
     active_bgm_uri: Option<String>,
     bgm: Option<TrackCursor>,
+    bgm_fade_in: f32,
+    fading_out_bgm: Option<(TrackCursor, f32)>,
     voice: Option<TrackCursor>,
     sfx: Option<TrackCursor>,
     master_volume: f32,
@@ -102,6 +108,8 @@ impl AudioMixer {
         Self {
             active_bgm_uri: None,
             bgm: None,
+            bgm_fade_in: 1.0,
+            fading_out_bgm: None,
             voice: None,
             sfx: None,
             master_volume: 0.85,
@@ -116,21 +124,28 @@ impl AudioMixer {
         self.active_bgm_uri.as_deref()
     }
 
-    /// 切换 BGM 音轨（支持可选的 `Intro + Loop` 采样级无缝循环点）。
+    /// 切换 BGM 音轨并触发平滑淡入淡出交叉渐变（支持可选的 `Intro + Loop` 采样级无缝循环点）。
     pub fn set_bgm(
         &mut self,
         uri: impl Into<String>,
         pcm: DecodedMonoPcm,
         marker: Option<&BgmLoopMarker>,
     ) {
+        if let Some(prev) = self.bgm.take() {
+            self.fading_out_bgm = Some((prev, self.bgm_fade_in));
+        }
         self.active_bgm_uri = Some(uri.into());
         self.bgm = Some(TrackCursor::from_pcm(pcm, true, marker));
+        self.bgm_fade_in = 0.0;
     }
 
-    /// 停止当前 BGM。
+    /// 平滑淡出并停止当前 BGM。
     pub fn stop_bgm(&mut self) {
         self.active_bgm_uri = None;
-        self.bgm = None;
+        if let Some(prev) = self.bgm.take() {
+            self.fading_out_bgm = Some((prev, self.bgm_fade_in));
+        }
+        self.bgm_fade_in = 0.0;
     }
 
     /// 播放单次角色语音（新语音自动顶替旧语音，避免台词重影）。
@@ -158,7 +173,17 @@ impl AudioMixer {
             if let Some(bgm) = &mut self.bgm
                 && let Some(sample) = bgm.next_sample()
             {
-                mono += sample * self.bgm_volume;
+                self.bgm_fade_in = (self.bgm_fade_in + BGM_FADE_IN_STEP).min(1.0);
+                mono += sample * self.bgm_volume * self.bgm_fade_in;
+            }
+            if let Some((old_bgm, gain)) = &mut self.fading_out_bgm {
+                *gain = (*gain - BGM_FADE_OUT_STEP).max(0.0);
+                if let Some(sample) = old_bgm.next_sample() {
+                    mono += sample * self.bgm_volume * (*gain);
+                }
+                if *gain <= 0.0 {
+                    self.fading_out_bgm = None;
+                }
             }
             if let Some(voice) = &mut self.voice {
                 if let Some(sample) = voice.next_sample() {

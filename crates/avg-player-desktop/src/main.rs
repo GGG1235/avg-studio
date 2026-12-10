@@ -11,9 +11,10 @@ use avg_audio::DesktopAudioPlayer;
 use avg_i18n::I18nCatalog;
 use avg_schema::{FragmentId, Project, SaveSlot, parse_project_json};
 use avg_stage::{
-    BacklogOverlay, PlayerHudOverlay, ProgressTreeOverlay, SettingsOverlay, StageGpuRenderer,
-    compute_choice_button_rects, compute_hud_button_rects, compute_progress_tree_node_rects,
-    compute_settings_button_rects,
+    BacklogOverlay, PlayerHudOverlay, ProgressTreeOverlay, SaveLoadOverlay, SaveSlotCard,
+    SettingsOverlay, StageGpuRenderer, TitleScreenOverlay, compute_choice_button_rects,
+    compute_hud_button_rects, compute_progress_tree_node_rects, compute_save_load_rects,
+    compute_settings_button_rects, compute_title_button_rects,
 };
 use avg_vfs::{AvgpakArchive, standalone_release_master_key};
 use avg_vm::{GlobalPlayProgress, StoryVm, VmStepOutcome};
@@ -31,7 +32,9 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 const QUICK_SAVE_SLOT_INDEX: u32 = 1;
+const MANUAL_SAVE_SLOT_COUNT: u32 = 6;
 const SKIP_ADVANCE_INTERVAL: Duration = Duration::from_millis(75);
+const TYPEWRITER_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// 持久化到 `saves/player_settings.json` 的玩家本地偏好设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +44,7 @@ struct PlayerSettings {
     bgm_volume: f32,
     sfx_volume: f32,
     auto_interval_ms: u64,
+    text_speed_cps: u32,
     locale: String,
 }
 
@@ -51,6 +55,7 @@ impl Default for PlayerSettings {
             bgm_volume: 0.70,
             sfx_volume: 0.95,
             auto_interval_ms: 2200,
+            text_speed_cps: 42,
             locale: "zh-CN".to_owned(),
         }
     }
@@ -91,6 +96,11 @@ struct DesktopPlayerApp {
     backlog_open: bool,
     backlog_scroll: usize,
     settings_open: bool,
+    title_screen_open: bool,
+    save_load_open: bool,
+    save_load_is_save: bool,
+    typewriter_start: Instant,
+    typewriter_active: bool,
     settings: PlayerSettings,
     last_auto_tick: Instant,
     window: Option<Arc<Window>>,
@@ -141,6 +151,11 @@ impl DesktopPlayerApp {
             backlog_open: false,
             backlog_scroll: 0,
             settings_open: false,
+            title_screen_open: true,
+            save_load_open: false,
+            save_load_is_save: false,
+            typewriter_start: Instant::now(),
+            typewriter_active: false,
             settings,
             last_auto_tick: Instant::now(),
             window: None,
@@ -178,8 +193,8 @@ impl DesktopPlayerApp {
             self.i18n.t("hud.hide"),
             self.i18n.t("hud.history"),
             self.i18n.t("hud.tree"),
-            self.i18n.t("hud.qsave"),
-            self.i18n.t("hud.qload"),
+            self.i18n.t("hud.save"),
+            self.i18n.t("hud.load"),
             self.i18n.t("hud.settings"),
         ];
         let paused_banner = self.i18n.t("hud.paused_badge");
@@ -230,6 +245,87 @@ impl DesktopPlayerApp {
             self.vm.stage_mut().backlog_overlay = None;
         }
 
+        if self.title_screen_open {
+            let prev_hover = self
+                .vm
+                .stage()
+                .title_screen_overlay
+                .as_ref()
+                .and_then(|t| t.hovered_button);
+            let has_save = self.has_any_save();
+            self.vm.stage_mut().title_screen_overlay = Some(TitleScreenOverlay {
+                game_title: self.project.name.clone(),
+                subtitle: self.i18n.t("title.subtitle"),
+                buttons: vec![
+                    (self.i18n.t("title.new_game"), true),
+                    (self.i18n.t("title.continue"), has_save),
+                    (self.i18n.t("title.load"), true),
+                    (self.i18n.t("title.settings"), true),
+                    (self.i18n.t("title.quit"), true),
+                ],
+                hovered_button: prev_hover,
+            });
+        } else {
+            self.vm.stage_mut().title_screen_overlay = None;
+        }
+
+        if self.save_load_open {
+            let prev_hover = self
+                .vm
+                .stage()
+                .save_load_overlay
+                .as_ref()
+                .and_then(|s| s.hovered_item);
+            let mut slots = Vec::with_capacity(MANUAL_SAVE_SLOT_COUNT as usize);
+            let empty_summary = self.i18n.t("saveload.empty");
+            for slot_idx in 1..=MANUAL_SAVE_SLOT_COUNT {
+                if let Some(saved) = self.read_slot(slot_idx) {
+                    let frag_label = self
+                        .project
+                        .chapters
+                        .iter()
+                        .find(|c| c.id == saved.chapter_id)
+                        .and_then(|c| c.fragments.iter().find(|f| f.id == saved.fragment_id))
+                        .map_or_else(|| saved.fragment_id.0.clone(), |f| f.name.clone());
+                    let summary = if saved.summary_text.trim().is_empty() {
+                        frag_label.clone()
+                    } else {
+                        saved.summary_text.clone()
+                    };
+                    slots.push(SaveSlotCard {
+                        slot_index: slot_idx,
+                        header: format!("SLOT {slot_idx:02} · {frag_label}"),
+                        summary,
+                        timestamp_label: format_utc_timestamp(saved.timestamp_utc_ms),
+                        occupied: true,
+                    });
+                } else {
+                    slots.push(SaveSlotCard {
+                        slot_index: slot_idx,
+                        header: format!("SLOT {slot_idx:02}"),
+                        summary: empty_summary.clone(),
+                        timestamp_label: String::new(),
+                        occupied: false,
+                    });
+                }
+            }
+            self.vm.stage_mut().save_load_overlay = Some(SaveLoadOverlay {
+                title: if self.save_load_is_save {
+                    self.i18n.t("saveload.title_save")
+                } else {
+                    self.i18n.t("saveload.title_load")
+                },
+                save_mode: self.save_load_is_save,
+                save_tab_label: self.i18n.t("saveload.tab_save"),
+                load_tab_label: self.i18n.t("saveload.tab_load"),
+                close_label: self.i18n.t("saveload.close"),
+                slots,
+                hovered_item: prev_hover,
+            });
+        } else {
+            self.vm.stage_mut().save_load_overlay = None;
+        }
+
         if self.settings_open {
             let prev_hover = self
                 .vm
@@ -256,11 +352,15 @@ impl DesktopPlayerApp {
                         self.i18n.t("settings.auto_speed"),
                         format!("{:.1}s", (self.settings.auto_interval_ms as f32) / 1000.0),
                     ),
+                    (
+                        self.i18n.t("settings.text_speed"),
+                        format!("{} cps", self.settings.text_speed_cps),
+                    ),
                 ],
                 language_label: self.i18n.t("settings.language"),
                 language_button: self.i18n.t("settings.lang_toggle"),
                 resume_button: self.i18n.t("settings.resume"),
-                restart_button: self.i18n.t("settings.restart"),
+                restart_button: self.i18n.t("settings.return_title"),
                 quit_button: self.i18n.t("settings.quit"),
                 hovered_button: prev_hover,
             });
@@ -341,6 +441,7 @@ impl DesktopPlayerApp {
         if self.settings_open {
             self.progress_tree_open = false;
             self.backlog_open = false;
+            self.save_load_open = false;
             self.auto_play = false;
             self.skip_read = false;
             self.vm.stage_mut().ui_hidden = false;
@@ -352,21 +453,184 @@ impl DesktopPlayerApp {
         self.request_redraw();
     }
 
-    fn restart_story(&mut self) {
-        let progress = self.vm.global_progress();
-        self.vm = StoryVm::new(Arc::clone(&self.project));
-        self.vm.merge_global_progress(progress);
-        let _ = self.vm.step();
+    fn open_save_load(&mut self, save_mode: bool) {
+        // 标题画面仅允许读取模式，避免在未开局时误覆盖存档
+        let effective_save = save_mode && !self.title_screen_open;
+        self.save_load_open = true;
+        self.save_load_is_save = effective_save;
         self.settings_open = false;
         self.progress_tree_open = false;
         self.backlog_open = false;
         self.auto_play = false;
         self.skip_read = false;
+        self.vm.stage_mut().ui_hidden = false;
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn close_save_load(&mut self) {
+        self.save_load_open = false;
+        self.refresh_overlay_state();
+        self.request_redraw();
+    }
+
+    fn start_new_game(&mut self) {
+        let progress = self.vm.global_progress();
+        self.vm = StoryVm::new(Arc::clone(&self.project));
+        self.vm.merge_global_progress(progress);
+        let _ = self.vm.step();
+        self.title_screen_open = false;
+        self.settings_open = false;
+        self.save_load_open = false;
+        self.progress_tree_open = false;
+        self.backlog_open = false;
+        self.auto_play = false;
+        self.skip_read = false;
         self.paused = false;
+        self.reset_typewriter_for_current_dialogue(false);
         self.save_global_progress();
         self.refresh_overlay_state();
         self.sync_stage_media();
         self.request_redraw();
+    }
+
+    fn return_to_title_screen(&mut self) {
+        let progress = self.vm.global_progress();
+        self.vm = StoryVm::new(Arc::clone(&self.project));
+        self.vm.merge_global_progress(progress);
+        let _ = self.vm.step();
+        self.title_screen_open = true;
+        self.settings_open = false;
+        self.save_load_open = false;
+        self.progress_tree_open = false;
+        self.backlog_open = false;
+        self.auto_play = false;
+        self.skip_read = false;
+        self.paused = false;
+        self.typewriter_active = false;
+        self.save_global_progress();
+        self.refresh_overlay_state();
+        self.sync_stage_media();
+        self.request_redraw();
+    }
+
+    fn reset_typewriter_for_current_dialogue(&mut self, instant: bool) {
+        if let Some(dlg) = &mut self.vm.stage_mut().dialogue {
+            if instant || dlg.total_glyphs == 0 {
+                dlg.revealed_glyphs = dlg.total_glyphs;
+                self.typewriter_active = false;
+            } else {
+                dlg.revealed_glyphs = 0;
+                self.typewriter_start = Instant::now();
+                self.typewriter_active = true;
+            }
+        } else {
+            self.typewriter_active = false;
+        }
+    }
+
+    fn complete_typewriter_if_running(&mut self) -> bool {
+        let Some(dlg) = &mut self.vm.stage_mut().dialogue else {
+            self.typewriter_active = false;
+            return false;
+        };
+        if dlg.revealed_glyphs < dlg.total_glyphs {
+            dlg.revealed_glyphs = dlg.total_glyphs;
+            self.typewriter_active = false;
+            self.last_auto_tick = Instant::now();
+            self.request_redraw();
+            return true;
+        }
+        self.typewriter_active = false;
+        false
+    }
+
+    fn tick_typewriter(&mut self) -> bool {
+        if !self.typewriter_active {
+            return false;
+        }
+        let cps = self.settings.text_speed_cps.clamp(15, 100) as f32;
+        let elapsed = self.typewriter_start.elapsed().as_secs_f32();
+        let target = ((elapsed * cps).floor() as usize).max(1);
+        let Some(dlg) = &mut self.vm.stage_mut().dialogue else {
+            self.typewriter_active = false;
+            return false;
+        };
+        let next = target.min(dlg.total_glyphs);
+        let changed = next != dlg.revealed_glyphs;
+        dlg.revealed_glyphs = next;
+        if dlg.revealed_glyphs >= dlg.total_glyphs {
+            self.typewriter_active = false;
+            self.last_auto_tick = Instant::now();
+        }
+        if changed {
+            self.request_redraw();
+        }
+        self.typewriter_active
+    }
+
+    fn hit_test_title_button_at(&self, x: f32, y: f32) -> Option<usize> {
+        let title = self.vm.stage().title_screen_overlay.as_ref()?;
+        let size = self.window.as_ref()?.inner_size();
+        let rects =
+            compute_title_button_rects(title.buttons.len(), size.width as f32, size.height as f32);
+        rects.iter().enumerate().find_map(|(idx, r)| {
+            let inside = x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+            (inside && title.buttons.get(idx).is_some_and(|(_, en)| *en)).then_some(idx)
+        })
+    }
+
+    fn handle_title_button(&mut self, idx: usize, event_loop: &ActiveEventLoop) {
+        match idx {
+            0 => self.start_new_game(),
+            1 => self.load_latest_save(),
+            2 => self.open_save_load(false),
+            3 => self.toggle_settings(),
+            4 => {
+                self.save_player_settings();
+                self.save_global_progress();
+                event_loop.exit();
+            }
+            _ => {}
+        }
+    }
+
+    fn hit_test_save_load_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.save_load_open {
+            return None;
+        }
+        let size = self.window.as_ref()?.inner_size();
+        let rects = compute_save_load_rects(size.width as f32, size.height as f32);
+        rects.iter().enumerate().find_map(|(idx, r)| {
+            (x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]).then_some(idx)
+        })
+    }
+
+    fn handle_save_load_click(&mut self, idx: usize) {
+        match idx {
+            0 if !self.title_screen_open => {
+                self.save_load_is_save = true;
+                self.refresh_overlay_state();
+                self.request_redraw();
+            }
+            1 => {
+                self.save_load_is_save = false;
+                self.refresh_overlay_state();
+                self.request_redraw();
+            }
+            2..=7 => {
+                let slot_idx = (idx - 1) as u32;
+                if self.save_load_is_save {
+                    self.save_to_slot(slot_idx);
+                    self.refresh_overlay_state();
+                    self.request_redraw();
+                } else {
+                    self.load_from_slot(slot_idx);
+                }
+            }
+            8 => self.close_save_load(),
+            _ => {}
+        }
     }
 
     fn hit_test_settings_button_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -396,6 +660,13 @@ impl DesktopPlayerApp {
                 self.settings.auto_interval_ms = (self.settings.auto_interval_ms + 200).min(5000);
             }
             8 => {
+                self.settings.text_speed_cps =
+                    self.settings.text_speed_cps.saturating_sub(10).max(15);
+            }
+            9 => {
+                self.settings.text_speed_cps = (self.settings.text_speed_cps + 10).min(100);
+            }
+            10 => {
                 let next = if self.settings.locale == "zh-CN" {
                     "en-US"
                 } else {
@@ -404,15 +675,15 @@ impl DesktopPlayerApp {
                 self.settings.locale = next.to_owned();
                 let _ = self.i18n.set_locale(next);
             }
-            9 => {
+            11 => {
                 self.toggle_settings();
                 return;
             }
-            10 => {
-                self.restart_story();
+            12 => {
+                self.return_to_title_screen();
                 return;
             }
-            11 => {
+            13 => {
                 self.save_player_settings();
                 self.save_global_progress();
                 event_loop.exit();
@@ -433,20 +704,23 @@ impl DesktopPlayerApp {
     }
 
     fn advance_story_or_restart(&mut self) {
-        if self.paused {
+        if self.paused || self.title_screen_open {
+            return;
+        }
+        let is_skipping = self.skip_read || self.ctrl_force_skip;
+        if !is_skipping && self.complete_typewriter_if_running() {
             return;
         }
         let outcome = self.vm.step();
         if matches!(outcome, VmStepOutcome::WaitingForChoice { .. }) {
             self.auto_play = false;
             self.skip_read = false;
+            self.reset_typewriter_for_current_dialogue(true);
         } else if matches!(outcome, VmStepOutcome::Finished) {
-            let progress = self.vm.global_progress();
-            self.vm = StoryVm::new(Arc::clone(&self.project));
-            self.vm.merge_global_progress(progress);
-            let _ = self.vm.step();
-            self.auto_play = false;
-            self.skip_read = false;
+            self.return_to_title_screen();
+            return;
+        } else {
+            self.reset_typewriter_for_current_dialogue(is_skipping);
         }
         self.save_global_progress();
         self.refresh_overlay_state();
@@ -500,8 +774,8 @@ impl DesktopPlayerApp {
             3 => self.toggle_hide_ui(),
             4 => self.toggle_backlog(),
             5 => self.toggle_progress_tree(),
-            6 => self.quick_save(),
-            7 => self.quick_load(),
+            6 => self.open_save_load(true),
+            7 => self.open_save_load(false),
             8 => self.toggle_settings(),
             _ => {}
         }
@@ -585,7 +859,7 @@ impl DesktopPlayerApp {
     }
 
     fn quick_save(&self) {
-        if fs::create_dir_all(&self.save_dir).is_err() {
+        if self.title_screen_open || fs::create_dir_all(&self.save_dir).is_err() {
             return;
         }
         let now_ms = SystemTime::now()
@@ -604,17 +878,107 @@ impl DesktopPlayerApp {
         let Ok(slot) = serde_json::from_str::<SaveSlot>(&raw) else {
             return;
         };
-        if self.vm.restore_save_slot(&slot).is_ok() {
+        self.restore_loaded_slot(&slot);
+    }
+
+    fn save_to_slot(&self, slot_idx: u32) {
+        if self.title_screen_open || fs::create_dir_all(&self.save_dir).is_err() {
+            return;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let slot = self.vm.capture_save_slot(slot_idx, now_ms);
+        if let Ok(raw) = serde_json::to_vec_pretty(&slot) {
+            let _ = fs::write(self.slot_file_path(slot_idx), raw);
+        }
+    }
+
+    fn load_from_slot(&mut self, slot_idx: u32) {
+        let Some(slot) = self.read_slot(slot_idx) else {
+            return;
+        };
+        self.restore_loaded_slot(&slot);
+    }
+
+    fn restore_loaded_slot(&mut self, slot: &SaveSlot) {
+        if self.vm.restore_save_slot(slot).is_ok() {
+            self.title_screen_open = false;
+            self.save_load_open = false;
+            self.settings_open = false;
             self.progress_tree_open = false;
+            self.backlog_open = false;
+            self.auto_play = false;
+            self.skip_read = false;
+            self.paused = false;
+            self.reset_typewriter_for_current_dialogue(true);
             self.refresh_overlay_state();
             self.sync_stage_media();
             self.request_redraw();
         }
     }
 
+    fn read_slot(&self, slot_idx: u32) -> Option<SaveSlot> {
+        let raw = fs::read_to_string(self.slot_file_path(slot_idx)).ok()?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    fn has_any_save(&self) -> bool {
+        if self.save_file_path().is_file() {
+            return true;
+        }
+        (1..=MANUAL_SAVE_SLOT_COUNT).any(|i| self.slot_file_path(i).is_file())
+    }
+
+    fn load_latest_save(&mut self) {
+        let mut latest: Option<SaveSlot> = fs::read_to_string(self.save_file_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+        for slot_idx in 1..=MANUAL_SAVE_SLOT_COUNT {
+            if let Some(candidate) = self.read_slot(slot_idx)
+                && latest
+                    .as_ref()
+                    .is_none_or(|cur| candidate.timestamp_utc_ms >= cur.timestamp_utc_ms)
+            {
+                latest = Some(candidate);
+            }
+        }
+        if let Some(slot) = latest {
+            self.restore_loaded_slot(&slot);
+        }
+    }
+
     fn save_file_path(&self) -> PathBuf {
         self.save_dir.join("quick_slot_1.json")
     }
+
+    fn slot_file_path(&self, slot_idx: u32) -> PathBuf {
+        self.save_dir.join(format!("slot_{slot_idx}.json"))
+    }
+}
+
+/// 将 UTC 毫秒时间戳格式化为紧凑的 `YYYY-MM-DD HH:MM` 字符串（零外部日期库依赖）。
+fn format_utc_timestamp(ms: u64) -> String {
+    if ms == 0 {
+        return String::new();
+    }
+    let total_secs = (ms / 1000) as i64;
+    let days = total_secs.div_euclid(86_400);
+    let rem = total_secs.rem_euclid(86_400);
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    // Howard Hinnant civil-from-days 算法
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02} UTC")
 }
 
 fn ensure_texture_loaded(
@@ -669,10 +1033,11 @@ impl ApplicationHandler for DesktopPlayerApp {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.paused
+            || self.title_screen_open
+            || self.save_load_open
             || self.progress_tree_open
             || self.backlog_open
             || self.settings_open
-            || !self.vm.stage().active_choices.is_empty()
         {
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
@@ -683,6 +1048,18 @@ impl ApplicationHandler for DesktopPlayerApp {
             self.skip_read = false;
             self.refresh_overlay_state();
             self.request_redraw();
+        }
+
+        if !want_skip && self.tick_typewriter() {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + TYPEWRITER_FRAME_INTERVAL,
+            ));
+            return;
+        }
+
+        if !self.vm.stage().active_choices.is_empty() {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
         }
 
         let auto_interval = Duration::from_millis(self.settings.auto_interval_ms);
@@ -744,6 +1121,24 @@ impl ApplicationHandler for DesktopPlayerApp {
                         settings.hovered_button = hovered;
                         dirty = true;
                     }
+                } else if self.save_load_open {
+                    let hovered =
+                        self.hit_test_save_load_at(self.cursor_pos[0], self.cursor_pos[1]);
+                    if let Some(sl) = &mut self.vm.stage_mut().save_load_overlay
+                        && sl.hovered_item != hovered
+                    {
+                        sl.hovered_item = hovered;
+                        dirty = true;
+                    }
+                } else if self.title_screen_open {
+                    let hovered =
+                        self.hit_test_title_button_at(self.cursor_pos[0], self.cursor_pos[1]);
+                    if let Some(title) = &mut self.vm.stage_mut().title_screen_overlay
+                        && title.hovered_button != hovered
+                    {
+                        title.hovered_button = hovered;
+                        dirty = true;
+                    }
                 } else if self.progress_tree_open {
                     let hovered =
                         self.hit_test_tree_node_at(self.cursor_pos[0], self.cursor_pos[1]);
@@ -781,6 +1176,10 @@ impl ApplicationHandler for DesktopPlayerApp {
             } => {
                 if self.settings_open {
                     self.toggle_settings();
+                } else if self.save_load_open {
+                    self.close_save_load();
+                } else if self.title_screen_open {
+                    // 标题画面不隐藏 UI
                 } else if self.backlog_open {
                     self.toggle_backlog();
                 } else if self.progress_tree_open {
@@ -799,6 +1198,22 @@ impl ApplicationHandler for DesktopPlayerApp {
                         self.hit_test_settings_button_at(self.cursor_pos[0], self.cursor_pos[1])
                     {
                         self.handle_settings_button(btn_idx, event_loop);
+                    }
+                    return;
+                }
+                if self.save_load_open {
+                    if let Some(item_idx) =
+                        self.hit_test_save_load_at(self.cursor_pos[0], self.cursor_pos[1])
+                    {
+                        self.handle_save_load_click(item_idx);
+                    }
+                    return;
+                }
+                if self.title_screen_open {
+                    if let Some(btn_idx) =
+                        self.hit_test_title_button_at(self.cursor_pos[0], self.cursor_pos[1])
+                    {
+                        self.handle_title_button(btn_idx, event_loop);
                     }
                     return;
                 }
@@ -862,7 +1277,12 @@ impl ApplicationHandler for DesktopPlayerApp {
                     }
                     self.refresh_overlay_state();
                     self.request_redraw();
-                } else if delta_y > 0.0 && !self.progress_tree_open {
+                } else if delta_y > 0.0
+                    && !self.progress_tree_open
+                    && !self.title_screen_open
+                    && !self.save_load_open
+                    && !self.settings_open
+                {
                     rollback_once(self);
                 }
             }
@@ -890,6 +1310,8 @@ fn handle_key_press(app: &mut DesktopPlayerApp, _event_loop: &ActiveEventLoop, c
         KeyCode::Escape => {
             if app.settings_open {
                 app.toggle_settings();
+            } else if app.save_load_open {
+                app.close_save_load();
             } else if app.backlog_open {
                 app.toggle_backlog();
             } else if app.progress_tree_open {
@@ -899,26 +1321,51 @@ fn handle_key_press(app: &mut DesktopPlayerApp, _event_loop: &ActiveEventLoop, c
             }
         }
         KeyCode::KeyO => app.toggle_settings(),
-        KeyCode::KeyA if !app.settings_open => app.toggle_auto_play(),
-        KeyCode::KeyS if !app.settings_open => app.toggle_skip_read(),
-        KeyCode::KeyP if !app.settings_open => app.toggle_pause(),
-        KeyCode::KeyH if !app.settings_open => app.toggle_hide_ui(),
-        KeyCode::KeyL if !app.settings_open => app.toggle_backlog(),
-        KeyCode::KeyF if !app.settings_open => app.toggle_progress_tree(),
+        KeyCode::KeyV if !app.settings_open && !app.title_screen_open => app.open_save_load(true),
+        KeyCode::KeyB if !app.settings_open => app.open_save_load(false),
+        KeyCode::KeyA if !app.settings_open && !app.title_screen_open && !app.save_load_open => {
+            app.toggle_auto_play();
+        }
+        KeyCode::KeyS if !app.settings_open && !app.title_screen_open && !app.save_load_open => {
+            app.toggle_skip_read();
+        }
+        KeyCode::KeyP if !app.settings_open && !app.title_screen_open && !app.save_load_open => {
+            app.toggle_pause();
+        }
+        KeyCode::KeyH if !app.settings_open && !app.title_screen_open && !app.save_load_open => {
+            app.toggle_hide_ui();
+        }
+        KeyCode::KeyL if !app.settings_open && !app.title_screen_open && !app.save_load_open => {
+            app.toggle_backlog();
+        }
+        KeyCode::KeyF if !app.settings_open && !app.title_screen_open && !app.save_load_open => {
+            app.toggle_progress_tree();
+        }
         KeyCode::Space | KeyCode::Enter
             if !app.settings_open
+                && !app.save_load_open
                 && !app.backlog_open
-                && !app.progress_tree_open
-                && app.vm.stage().active_choices.is_empty() =>
+                && !app.progress_tree_open =>
         {
-            if app.vm.stage().ui_hidden {
-                app.toggle_hide_ui();
-            } else {
-                app.advance_story_or_restart();
+            if app.title_screen_open {
+                app.start_new_game();
+            } else if app.vm.stage().active_choices.is_empty() {
+                if app.vm.stage().ui_hidden {
+                    app.toggle_hide_ui();
+                } else {
+                    app.advance_story_or_restart();
+                }
             }
         }
-        KeyCode::Backspace if !app.progress_tree_open => rollback_once(app),
-        KeyCode::F5 => app.quick_save(),
+        KeyCode::Backspace
+            if !app.progress_tree_open
+                && !app.title_screen_open
+                && !app.save_load_open
+                && !app.settings_open =>
+        {
+            rollback_once(app);
+        }
+        KeyCode::F5 if !app.title_screen_open => app.quick_save(),
         KeyCode::F9 => app.quick_load(),
         KeyCode::Digit1 => choose_option(app, 0),
         KeyCode::Digit2 => choose_option(app, 1),
@@ -937,6 +1384,7 @@ fn rollback_once(app: &mut DesktopPlayerApp) {
     if app.vm.rollback_steps(1) > 0 {
         app.auto_play = false;
         app.skip_read = false;
+        app.reset_typewriter_for_current_dialogue(true);
         app.refresh_overlay_state();
         app.sync_stage_media();
         app.request_redraw();
@@ -944,7 +1392,13 @@ fn rollback_once(app: &mut DesktopPlayerApp) {
 }
 
 fn choose_option(app: &mut DesktopPlayerApp, idx: usize) {
-    if !app.progress_tree_open && app.vm.choose_branch(idx).is_ok() {
+    if !app.progress_tree_open
+        && !app.title_screen_open
+        && !app.save_load_open
+        && !app.settings_open
+        && app.vm.choose_branch(idx).is_ok()
+    {
+        app.reset_typewriter_for_current_dialogue(false);
         app.save_global_progress();
         app.refresh_overlay_state();
         app.sync_stage_media();

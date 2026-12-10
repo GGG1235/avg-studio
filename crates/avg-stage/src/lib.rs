@@ -21,7 +21,8 @@ pub use particles::MAX_STAGE_PARTICLES;
 pub use pipeline::MAX_STAGE_QUADS;
 pub use renderer::{
     StageGpuRenderer, StageRenderError, compute_choice_button_rects, compute_hud_button_rects,
-    compute_progress_tree_node_rects, compute_settings_button_rects,
+    compute_progress_tree_node_rects, compute_save_load_rects, compute_settings_button_rects,
+    compute_title_button_rects,
 };
 use serde::{Deserialize, Serialize};
 pub use texture_cache::{
@@ -123,17 +124,49 @@ pub struct BacklogOverlay {
     pub scroll_offset: usize,
 }
 
-/// 局内系统设置与主菜单弹层状态（音量调节、自动播放间隔、语言热切、重新开始与退出游戏）。
+/// 局内系统设置与主菜单弹层状态（音量调节、自动播放间隔、打字机速度、语言热切、返回标题与退出游戏）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsOverlay {
     pub title: String,
-    /// 4 行数值调节项：`(标签, 当前值显示)`（主音量 / BGM / 语音音效 / 自动间隔）。
+    /// 5 行数值调节项：`(标签, 当前值显示)`（主音量 / BGM / 语音音效 / 自动间隔 / 文字速度）。
     pub value_rows: Vec<(String, String)>,
     pub language_label: String,
     pub language_button: String,
     pub resume_button: String,
     pub restart_button: String,
     pub quit_button: String,
+    pub hovered_button: Option<usize>,
+}
+
+/// 多槽位存读档面板中的单个槽位卡片数据。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveSlotCard {
+    pub slot_index: u32,
+    pub header: String,
+    pub summary: String,
+    pub timestamp_label: String,
+    pub occupied: bool,
+}
+
+/// 6 槽位可视化存档 / 读档（Save / Load Grid）弹层状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveLoadOverlay {
+    pub title: String,
+    pub save_mode: bool,
+    pub save_tab_label: String,
+    pub load_tab_label: String,
+    pub close_label: String,
+    pub slots: Vec<SaveSlotCard>,
+    pub hovered_item: Option<usize>,
+}
+
+/// 游戏主标题画面（Title Screen）弹层状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TitleScreenOverlay {
+    pub game_title: String,
+    pub subtitle: String,
+    /// `(按钮文字, 是否可点击)`（开始新游戏 / 继续游玩 / 读取存档 / 系统设置 / 退出游戏）。
+    pub buttons: Vec<(String, bool)>,
     pub hovered_button: Option<usize>,
 }
 
@@ -183,6 +216,10 @@ pub struct StageState {
     pub backlog_overlay: Option<BacklogOverlay>,
     #[serde(default)]
     pub settings_overlay: Option<SettingsOverlay>,
+    #[serde(default)]
+    pub save_load_overlay: Option<SaveLoadOverlay>,
+    #[serde(default)]
+    pub title_screen_overlay: Option<TitleScreenOverlay>,
 }
 
 impl Default for StageState {
@@ -227,6 +264,8 @@ impl StageState {
             progress_tree_overlay: None,
             backlog_overlay: None,
             settings_overlay: None,
+            save_load_overlay: None,
+            title_screen_overlay: None,
         }
     }
 

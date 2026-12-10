@@ -591,7 +591,7 @@ impl StageGpuRenderer {
         let corner_r = skin.corner_radius_px.clamp(0.0, 28.0);
         let dlg_alpha = skin.dialogue_opacity.clamp(0.25, 1.0);
 
-        if !state.ui_hidden {
+        if !state.ui_hidden && state.title_screen_overlay.is_none() {
             for ft in &state.floating_texts {
                 let ft_w = ((ft.text.chars().count() as f32) * 20.0 + 56.0).clamp(220.0, w * 0.72);
                 let ft_h = 40.0;
@@ -621,6 +621,7 @@ impl StageGpuRenderer {
 
         // 5. Visual UI 圆角毛玻璃对话框 + 独立悬浮角色名牌胶囊 + 呼吸推进指示光点
         let hide_hud = state.ui_hidden
+            || state.title_screen_overlay.is_some()
             || state
                 .active_performance
                 .as_ref()
@@ -1095,7 +1096,235 @@ impl StageGpuRenderer {
             }
         }
 
-        // 10. 局内系统设置与退出菜单弹层（含音量/自动速度调节、语言热切、继续/重开/退出游戏）
+        // 10. 商业 Galgame 主标题画面（Title Screen：背景 CG + 柔和暗角 + 标题卡片 + 5 项毛玻璃菜单）
+        if let Some(title) = &state.title_screen_overlay {
+            // 底部与左侧柔和暗角遮罩，保证亮色背景 CG 上文字清晰可读
+            self.push_quad(
+                [0.0, 0.0, w, h],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.03, 0.04, 0.08, 0.42],
+                0.0,
+            );
+            let banner_w = (w * 0.50).clamp(360.0, 680.0);
+            let banner_h = 112.0;
+            let bx = (w * 0.07).clamp(28.0, 96.0);
+            let by = (h * 0.14).clamp(48.0, 140.0);
+            let banner_rect = [bx, by, banner_w, banner_h];
+            self.push_glass_panel(
+                banner_rect,
+                16.0,
+                0.28,
+                [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.78],
+            );
+            self.push_quad(
+                [bx + 18.0, by + 18.0, 4.0, banner_h - 36.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.96],
+                0.0,
+            );
+            self.push_sized_clipped_text(
+                &title.game_title,
+                [bx + 34.0, by + 16.0, banner_w - 50.0, 46.0],
+                2.0,
+                4.0,
+                28.0,
+                34.0,
+                [1.0, 1.0, 1.0, 1.0],
+                false,
+            );
+            if !title.subtitle.is_empty() {
+                self.push_sized_clipped_text(
+                    &title.subtitle,
+                    [bx + 36.0, by + 66.0, banner_w - 52.0, 32.0],
+                    2.0,
+                    4.0,
+                    15.5,
+                    20.0,
+                    [0.86, 0.89, 0.96, 0.92],
+                    false,
+                );
+            }
+
+            let btn_rects = compute_title_button_rects(title.buttons.len(), w, h);
+            for (idx, ((label, enabled), rect)) in
+                title.buttons.iter().zip(btn_rects.iter()).enumerate()
+            {
+                let hov = *enabled && title.hovered_button == Some(idx);
+                let bg = if !*enabled {
+                    [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.48]
+                } else if hov {
+                    [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.92]
+                } else {
+                    [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.84]
+                };
+                self.push_glass_panel(*rect, 11.0, if hov { 0.34 } else { 0.22 }, bg);
+                self.push_sized_clipped_text(
+                    label,
+                    *rect,
+                    14.0,
+                    11.0,
+                    16.5,
+                    22.0,
+                    if *enabled {
+                        [1.0, 1.0, 1.0, 1.0]
+                    } else {
+                        [0.62, 0.65, 0.72, 0.65]
+                    },
+                    true,
+                );
+            }
+        }
+
+        // 11. 6 槽位可视化存档 / 读档网格弹层（Save / Load Grid）
+        if let Some(sl) = &state.save_load_overlay {
+            self.push_quad(
+                [0.0, 0.0, w, h],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.04, 0.05, 0.09, 0.88],
+                0.0,
+            );
+            let modal_w = (w * 0.80).clamp(580.0, 960.0);
+            let modal_h = (h * 0.78).clamp(420.0, 560.0);
+            let mx = (w - modal_w) * 0.5;
+            let my = (h - modal_h) * 0.5;
+            self.push_glass_panel(
+                [mx, my, modal_w, modal_h],
+                16.0,
+                0.28,
+                [dlg_bg_rgb[0], dlg_bg_rgb[1], dlg_bg_rgb[2], 0.95],
+            );
+            self.push_sized_clipped_text(
+                &sl.title,
+                [mx + 22.0, my + 16.0, modal_w * 0.45, 34.0],
+                4.0,
+                6.0,
+                17.5,
+                22.0,
+                [0.98, 0.98, 1.0, 1.0],
+                false,
+            );
+
+            let rects = compute_save_load_rects(w, h);
+            // 顶部模式切换页签（0 = 存档，1 = 读档）
+            for (tab_idx, tab_label, active) in [
+                (0usize, sl.save_tab_label.as_str(), sl.save_mode),
+                (1usize, sl.load_tab_label.as_str(), !sl.save_mode),
+            ] {
+                if let Some(&r) = rects.get(tab_idx) {
+                    let hov = sl.hovered_item == Some(tab_idx);
+                    let bg = if active {
+                        [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.92]
+                    } else if hov {
+                        [0.24, 0.28, 0.37, 0.90]
+                    } else {
+                        [0.14, 0.17, 0.24, 0.85]
+                    };
+                    self.push_glass_panel(r, 8.0, 0.24, bg);
+                    self.push_sized_clipped_text(
+                        tab_label,
+                        r,
+                        8.0,
+                        6.0,
+                        14.5,
+                        18.0,
+                        [1.0, 1.0, 1.0, 1.0],
+                        true,
+                    );
+                }
+            }
+
+            // 2×3 存档槽位卡片（索引 2..=7）
+            for (slot_i, card) in sl.slots.iter().take(6).enumerate() {
+                let item_idx = 2 + slot_i;
+                if let Some(&r) = rects.get(item_idx) {
+                    let hov = sl.hovered_item == Some(item_idx);
+                    let actionable = sl.save_mode || card.occupied;
+                    let bg = if hov && actionable {
+                        [0.22, 0.26, 0.36, 0.95]
+                    } else if card.occupied {
+                        [0.13, 0.16, 0.23, 0.90]
+                    } else {
+                        [0.09, 0.11, 0.16, 0.78]
+                    };
+                    self.push_glass_panel(r, 11.0, if hov && actionable { 0.36 } else { 0.20 }, bg);
+                    // 左侧槽位状态色条
+                    self.push_quad(
+                        [r[0] + 6.0, r[1] + 10.0, 3.5, (r[3] - 20.0).max(12.0)],
+                        [0.0, 0.0, 0.0, 0.0],
+                        if card.occupied {
+                            [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.95]
+                        } else {
+                            [0.42, 0.46, 0.56, 0.45]
+                        },
+                        0.0,
+                    );
+                    self.push_sized_clipped_text(
+                        &card.header,
+                        [r[0] + 16.0, r[1] + 8.0, r[2] - 24.0, 26.0],
+                        2.0,
+                        2.0,
+                        14.5,
+                        18.0,
+                        [1.0, 0.96, 0.98, 1.0],
+                        false,
+                    );
+                    self.push_sized_clipped_text(
+                        &card.summary,
+                        [
+                            r[0] + 16.0,
+                            r[1] + 36.0,
+                            r[2] - 24.0,
+                            (r[3] - 66.0).max(24.0),
+                        ],
+                        2.0,
+                        2.0,
+                        13.5,
+                        18.0,
+                        if card.occupied {
+                            [dlg_text_rgb[0], dlg_text_rgb[1], dlg_text_rgb[2], 0.90]
+                        } else {
+                            [0.60, 0.64, 0.72, 0.70]
+                        },
+                        false,
+                    );
+                    if !card.timestamp_label.is_empty() {
+                        self.push_sized_clipped_text(
+                            &card.timestamp_label,
+                            [r[0] + 16.0, r[1] + r[3] - 26.0, r[2] - 24.0, 20.0],
+                            2.0,
+                            1.0,
+                            12.0,
+                            16.0,
+                            [0.72, 0.76, 0.84, 0.80],
+                            false,
+                        );
+                    }
+                }
+            }
+
+            // 底部关闭按钮（索引 8）
+            if let Some(&r_close) = rects.get(8) {
+                let hov = sl.hovered_item == Some(8);
+                let bg = if hov {
+                    [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.92]
+                } else {
+                    [0.16, 0.19, 0.26, 0.88]
+                };
+                self.push_glass_panel(r_close, 9.0, 0.24, bg);
+                self.push_sized_clipped_text(
+                    &sl.close_label,
+                    r_close,
+                    8.0,
+                    8.0,
+                    15.0,
+                    20.0,
+                    [1.0, 1.0, 1.0, 1.0],
+                    true,
+                );
+            }
+        }
+
+        // 12. 局内系统设置与退出菜单弹层（含音量/自动速度/打字机速度调节、语言热切、继续/返回标题/退出游戏）
         if let Some(settings) = &state.settings_overlay {
             self.push_quad(
                 [0.0, 0.0, w, h],
@@ -1104,7 +1333,7 @@ impl StageGpuRenderer {
                 0.0,
             );
             let modal_w = (w * 0.56).clamp(440.0, 660.0);
-            let modal_h = 408.0;
+            let modal_h = 456.0;
             let mx = (w - modal_w) * 0.5;
             let my = (h - modal_h) * 0.5;
             let modal_rect = [mx, my, modal_w, modal_h];
@@ -1134,9 +1363,9 @@ impl StageGpuRenderer {
             );
 
             let btn_rects = compute_settings_button_rects(w, h);
-            // 渲染 4 行数值调节项（主音量 / BGM / 语音音效 / 自动间隔）
-            for (row_idx, (label, val_text)) in settings.value_rows.iter().take(4).enumerate() {
-                let ry = my + 74.0 + (row_idx as f32) * 48.0;
+            // 渲染 5 行数值调节项（主音量 / BGM / 语音音效 / 自动间隔 / 文字速度）
+            for (row_idx, (label, val_text)) in settings.value_rows.iter().take(5).enumerate() {
+                let ry = my + 72.0 + (row_idx as f32) * 46.0;
                 let label_rect = [mx + 26.0, ry, modal_w * 0.44, 34.0];
                 self.push_sized_clipped_text(
                     label,
@@ -1193,8 +1422,8 @@ impl StageGpuRenderer {
                 }
             }
 
-            // 第 5 行：语言切换
-            let lang_y = my + 74.0 + 4.0 * 48.0;
+            // 第 6 行：语言切换
+            let lang_y = my + 72.0 + 5.0 * 46.0;
             self.push_sized_clipped_text(
                 &settings.language_label,
                 [mx + 26.0, lang_y, modal_w * 0.44, 34.0],
@@ -1205,8 +1434,8 @@ impl StageGpuRenderer {
                 [dlg_text_rgb[0], dlg_text_rgb[1], dlg_text_rgb[2], 0.92],
                 false,
             );
-            if let Some(&r_lang) = btn_rects.get(8) {
-                let hov = settings.hovered_button == Some(8);
+            if let Some(&r_lang) = btn_rects.get(10) {
+                let hov = settings.hovered_button == Some(10);
                 let bg = if hov {
                     [accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.90]
                 } else {
@@ -1225,11 +1454,11 @@ impl StageGpuRenderer {
                 );
             }
 
-            // 底部 3 个主操作按钮：继续游戏 / 重新开始 / 退出游戏
+            // 底部 3 个主操作按钮：继续游戏 / 返回标题 / 退出游戏
             let action_specs = [
-                (9usize, settings.resume_button.as_str(), false),
-                (10usize, settings.restart_button.as_str(), false),
-                (11usize, settings.quit_button.as_str(), true),
+                (11usize, settings.resume_button.as_str(), false),
+                (12usize, settings.restart_button.as_str(), false),
+                (13usize, settings.quit_button.as_str(), true),
             ];
             for (b_idx, text, is_danger) in action_specs {
                 if let Some(&r) = btn_rects.get(b_idx) {
@@ -1500,29 +1729,97 @@ impl StageGpuRenderer {
     }
 }
 
-/// 计算系统设置弹层内 12 个交互按钮的物理像素矩形 `[x, y, width, height]`（供渲染与鼠标点击命中共享）。
-/// 索引约定：`0..=7` 为 4 行数值的 `-`/`+`，`8` 为语言切换，`9` 继续游戏，`10` 重新开始，`11` 退出游戏。
-pub fn compute_settings_button_rects(w: f32, h: f32) -> Vec<[f32; 4]> {
-    let modal_w = (w * 0.56).clamp(440.0, 660.0);
-    let modal_h = 408.0;
+/// 计算主标题画面右侧/居中毛玻璃菜单各按钮的物理像素矩形 `[x, y, width, height]`。
+pub fn compute_title_button_rects(count: usize, w: f32, h: f32) -> Vec<[f32; 4]> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let btn_w = (w * 0.23).clamp(210.0, 290.0);
+    let btn_h = 46.0;
+    let gap = 12.0;
+    let total_h = (count as f32) * btn_h + ((count.saturating_sub(1)) as f32) * gap;
+    let x = (w - btn_w - (w * 0.07).clamp(28.0, 96.0)).max(24.0);
+    let start_y = (h - total_h - (h * 0.10).clamp(36.0, 84.0)).max(120.0);
+    (0..count)
+        .map(|i| [x, start_y + (i as f32) * (btn_h + gap), btn_w, btn_h])
+        .collect()
+}
+
+/// 计算 6 槽位可视化存档/读档弹层内 9 个交互区矩形：
+/// `0` 存档页签、`1` 读档页签、`2..=7` 六张 2×3 槽位卡片、`8` 关闭按钮。
+pub fn compute_save_load_rects(w: f32, h: f32) -> Vec<[f32; 4]> {
+    let modal_w = (w * 0.80).clamp(580.0, 960.0);
+    let modal_h = (h * 0.78).clamp(420.0, 560.0);
     let mx = (w - modal_w) * 0.5;
     let my = (h - modal_h) * 0.5;
 
-    let mut rects = Vec::with_capacity(12);
+    let mut rects = Vec::with_capacity(9);
+    let tab_w = 104.0;
+    let tab_h = 32.0;
+    let tab_y = my + 16.0;
+    rects.push([
+        mx + modal_w - 22.0 - tab_w * 2.0 - 10.0,
+        tab_y,
+        tab_w,
+        tab_h,
+    ]);
+    rects.push([mx + modal_w - 22.0 - tab_w, tab_y, tab_w, tab_h]);
+
+    let grid_x = mx + 22.0;
+    let grid_y = my + 64.0;
+    let grid_w = modal_w - 44.0;
+    let grid_h = modal_h - 128.0;
+    let cols = 3usize;
+    let rows = 2usize;
+    let gap_x = 14.0;
+    let gap_y = 14.0;
+    let card_w = (grid_w - gap_x * ((cols - 1) as f32)) / (cols as f32);
+    let card_h = (grid_h - gap_y * ((rows - 1) as f32)) / (rows as f32);
+
+    for r in 0..rows {
+        for c in 0..cols {
+            rects.push([
+                grid_x + (c as f32) * (card_w + gap_x),
+                grid_y + (r as f32) * (card_h + gap_y),
+                card_w,
+                card_h,
+            ]);
+        }
+    }
+
+    let close_w = 148.0;
+    rects.push([
+        mx + (modal_w - close_w) * 0.5,
+        my + modal_h - 50.0,
+        close_w,
+        36.0,
+    ]);
+    rects
+}
+
+/// 计算系统设置弹层内 14 个交互按钮的物理像素矩形 `[x, y, width, height]`（供渲染与鼠标点击命中共享）。
+/// 索引约定：`0..=9` 为 5 行数值的 `-`/`+`，`10` 为语言切换，`11` 继续游戏，`12` 返回标题，`13` 退出游戏。
+pub fn compute_settings_button_rects(w: f32, h: f32) -> Vec<[f32; 4]> {
+    let modal_w = (w * 0.56).clamp(440.0, 660.0);
+    let modal_h = 456.0;
+    let mx = (w - modal_w) * 0.5;
+    let my = (h - modal_h) * 0.5;
+
+    let mut rects = Vec::with_capacity(14);
     let ctrl_right = mx + modal_w - 26.0;
     let plus_x = ctrl_right - 36.0;
     let minus_x = ctrl_right - 148.0;
 
-    for row in 0..4 {
-        let ry = my + 74.0 + (row as f32) * 48.0;
+    for row in 0..5 {
+        let ry = my + 72.0 + (row as f32) * 46.0;
         rects.push([minus_x, ry, 36.0, 32.0]);
         rects.push([plus_x, ry, 36.0, 32.0]);
     }
 
-    let lang_y = my + 74.0 + 4.0 * 48.0;
+    let lang_y = my + 72.0 + 5.0 * 46.0;
     rects.push([minus_x, lang_y, 148.0, 32.0]);
 
-    let footer_y = my + modal_h - 58.0;
+    let footer_y = my + modal_h - 56.0;
     let gap = 14.0;
     let btn_w = (modal_w - 52.0 - gap * 2.0) / 3.0;
     for i in 0..3 {

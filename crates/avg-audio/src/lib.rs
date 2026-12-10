@@ -332,4 +332,29 @@ mod tests {
         let tail_sample = out[out.len() - 1];
         assert!(tail_sample > 0.25 && tail_sample <= 1.0);
     }
+
+    #[test]
+    fn bgm_crossfade_ramps_smoothly_without_hard_cut_clicks() {
+        let mut mixer = AudioMixer::new();
+        mixer.set_bgm(
+            "audio/track_a.wav",
+            DecodedMonoPcm {
+                sample_rate_hz: 44_100,
+                samples: vec![0.8_f32; 44_100],
+            },
+            None,
+        );
+        // 先跑 150ms 让 track_a 完全淡入至满增益
+        let mut warmup = vec![0.0_f32; 6615 * 2];
+        mixer.mix_interleaved_stereo(&mut warmup);
+        let steady_a = warmup[warmup.len() - 1];
+        assert!(steady_a > 0.4);
+
+        // 停止 BGM 时应平滑淡出，而非第一帧直接跳变到 0
+        mixer.stop_bgm();
+        let mut fade = vec![0.0_f32; 16_000 * 2];
+        mixer.mix_interleaved_stereo(&mut fade);
+        assert!(fade[0] > steady_a * 0.9);
+        assert_eq!(fade[fade.len() - 1], 0.0);
+    }
 }
