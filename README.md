@@ -17,10 +17,12 @@
 - `crates/`：Rust 公用核心层
   - `avg-i18n`：多语言加载、占位符格式化与回退引擎
   - `avg-schema`：工程、章节、片段与指令积木强类型模型与边界解析
-  - `avg-vm`：确定性剧本虚拟机与基于 `Arc` 写时复制（COW）的 Rollback 快照栈
-  - `avg-stage`：零每帧内存分配的舞台状态与字形揭示管线模型
-  - `avg-studio-core`：无头编辑器内核（CQRS `EditorCommand`、撤销重做栈、增量 `StudioDelta`）
-  - `avg-ffi`：面向 C# 与 Swift 的 C-ABI 跨语言桥接层
+  - `avg-vfs`：`Zstd` 压缩 + `ChaCha20-Poly1305` 分块 AEAD 加密 `.avgpak` 虚拟文件系统与 `BLAKE3` 块级去重
+  - `avg-vm`：确定性剧本虚拟机、`SaveSlot` 存读档与基于 `Arc` 写时复制（COW）的 Rollback 快照栈
+  - `avg-stage`：零每帧堆分配的 `wgpu` 单批次实例化渲染管线与 `cosmic-text` 持久化字形图集（支持原生 `HWND` / `NSView` 直通与无头离屏回读）
+  - `avg-studio-core`：无头编辑器内核（CQRS `EditorCommand`、撤销重做栈、增量 `StudioDelta` 与 `.avgpak` 独立出包管线）
+  - `avg-ffi`：面向 C# 与 Swift 的 C-ABI 跨语言桥接与原生窗口表面挂载层
+  - `avg-player-desktop`：仅 **~5.7 MB**（Release）的跨平台原生独立桌面游戏播放器空壳（零明文落盘直接流式运行 `game.avgpak`）
 - `apps/studio-win/`：Windows 原生工作台外壳（C# 13 / .NET 9 WPF，虚拟化积木列表与实时多语言菜单）
 - `apps/studio-mac/`：macOS 原生工作台外壳（Swift 6 / SwiftUI + AppKit，`CAMetalLayer` 舞台宿主）
 - `templates/blank/`：标准空白工程模板

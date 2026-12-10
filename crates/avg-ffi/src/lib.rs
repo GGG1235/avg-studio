@@ -1,17 +1,19 @@
 //! 面向 Windows (C# P/Invoke) 与 macOS (Swift C Interop) 的无状态跨语言 FFI 边界。
 //!
 //! 设计要点：
-//! 1. 仓库内唯一允许存在 `unsafe` 指针转换的边界模块，所有不安全块均附带中文 `SAFETY` 前提说明。
-//! 2. 所有由 Rust 分配并返回给宿主外壳的 UTF-8 C 字符串，必须且只能调用 `avg_string_free` 释放。
+//! 1. 仓库内唯一向外部 C-ABI 暴露裸指针与窗口句柄直通的边界模块，所有不安全块均附带中文 `SAFETY` 前提说明。
+//! 2. 支持将宿主原生子窗口（Win32 `HWND` / AppKit `NSView*`）直接挂载至 `StageGpuRenderer` 实现零拷贝 60fps 舞台渲染。
 
+use avg_stage::StageGpuRenderer;
 use avg_studio_core::{EditorCommand, StudioCore, StudioDelta};
 use serde::Serialize;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr;
 
 /// 暴露给 C# 与 Swift 持有的不透明 Studio 内核句柄。
 pub struct AvgStudioHandle {
     core: StudioCore,
+    renderer: Option<StageGpuRenderer>,
 }
 
 #[derive(Serialize)]
@@ -26,10 +28,11 @@ struct FfiResultEnvelope<T: Serialize> {
 pub extern "C" fn avg_studio_create() -> *mut AvgStudioHandle {
     Box::into_raw(Box::new(AvgStudioHandle {
         core: StudioCore::new(),
+        renderer: None,
     }))
 }
 
-/// 销毁 Studio 核心句柄并回收其底层内存。
+/// 销毁 Studio 核心句柄并回收其底层内存与 GPU 表面。
 ///
 /// # Safety
 /// `handle` 必须是由 `avg_studio_create` 返回的有效独占指针，或为空指针；销毁后调用方不得再次解引用。
@@ -38,10 +41,115 @@ pub unsafe extern "C" fn avg_studio_destroy(handle: *mut AvgStudioHandle) {
     if handle.is_null() {
         return;
     }
-    // SAFETY: 调用方遵守独占所有权契约，且前面已排除空指针，因此可安全还原为 Box 释放。
+    // SAFETY: 调用方遵守独占所有权契约，且前面已排除空指针，先释放 GPU 表面再释放内核。
     unsafe {
         drop(Box::from_raw(handle));
     }
+}
+
+/// 挂载 Windows 原生子窗口 `HWND` 至内置 `wgpu` 舞台渲染器。
+///
+/// # Safety
+/// `handle` 必须为有效独占句柄；`hwnd` 必须为当前进程内有效的 Win32 窗口句柄且在解绑前保持存活。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn avg_studio_attach_win32_viewport(
+    handle: *mut AvgStudioHandle,
+    hwnd: isize,
+    width: u32,
+    height: u32,
+) -> bool {
+    if handle.is_null() || hwnd == 0 {
+        return false;
+    }
+    // SAFETY: 已校验 `handle` 与 `hwnd` 非空，UI 主线程独占访问句柄且宿主保证窗口存活。
+    let studio = unsafe { &mut *handle };
+    // SAFETY: `hwnd` 由宿主 `HwndHost` 创建并在销毁前调用 `avg_studio_detach_viewport`。
+    match unsafe { StageGpuRenderer::attach_win32_hwnd(hwnd, width, height) } {
+        Ok(gpu_renderer) => {
+            studio.renderer = Some(gpu_renderer);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// 挂载 macOS 原生 `NSView*`（承载 `CAMetalLayer`）至内置 `wgpu` 舞台渲染器。
+///
+/// # Safety
+/// `handle` 必须为有效独占句柄；`ns_view_ptr` 必须指向存活的 `NSView` 实例。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn avg_studio_attach_macos_viewport(
+    handle: *mut AvgStudioHandle,
+    ns_view_ptr: *mut c_void,
+    width: u32,
+    height: u32,
+) -> bool {
+    if handle.is_null() || ns_view_ptr.is_null() {
+        return false;
+    }
+    // SAFETY: 已排除空指针，UI 主线程串行访问且宿主视图保证存活。
+    let studio = unsafe { &mut *handle };
+    // SAFETY: `ns_view_ptr` 由 Swift `NSViewRepresentable` 提供并在销毁前显式解绑。
+    match unsafe { StageGpuRenderer::attach_macos_ns_view(ns_view_ptr, width, height) } {
+        Ok(gpu_renderer) => {
+            studio.renderer = Some(gpu_renderer);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// 通知内置 `wgpu` 渲染器调整视口物理像素分辨率。
+///
+/// # Safety
+/// `handle` 必须为有效独占句柄或空指针。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn avg_studio_resize_viewport(
+    handle: *mut AvgStudioHandle,
+    width: u32,
+    height: u32,
+) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: 已排除空指针，UI 主线程独占访问。
+    let studio = unsafe { &mut *handle };
+    if let Some(renderer) = &mut studio.renderer {
+        renderer.resize(width, height);
+    }
+}
+
+/// 驱动内置 `wgpu` 渲染器将当前 `StudioCore::active_stage` 绘制到已挂载的原生窗口表面。
+///
+/// # Safety
+/// `handle` 必须为有效独占句柄或空指针。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn avg_studio_render_viewport(handle: *mut AvgStudioHandle) -> bool {
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: 已排除空指针，UI 主线程串行渲染调用。
+    let studio = unsafe { &mut *handle };
+    let Some(renderer) = &mut studio.renderer else {
+        return false;
+    };
+    renderer
+        .render_surface_frame(studio.core.active_stage())
+        .is_ok()
+}
+
+/// 在宿主子窗口销毁前显式解绑并释放 `wgpu::Surface`。
+///
+/// # Safety
+/// `handle` 必须为有效独占句柄或空指针。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn avg_studio_detach_viewport(handle: *mut AvgStudioHandle) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: 已排除空指针，UI 主线程串行解绑。
+    let studio = unsafe { &mut *handle };
+    studio.renderer = None;
 }
 
 /// 获取当前激活的界面语言代码（如 `"zh-CN"` 或 `"en-US"`）。
@@ -157,7 +265,6 @@ pub unsafe extern "C" fn avg_string_free(ptr: *mut c_char) {
 }
 
 fn into_c_string_ptr(text: &str) -> *mut c_char {
-    // 剔除内部意外的 `\0` 字节以确保跨 FFI 传递的 C 字符串永不发生截断恐慌。
     let sanitized = text.replace('\0', "");
     CString::new(sanitized)
         .expect("NUL-sanitized string must convert to CString")

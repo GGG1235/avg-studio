@@ -1,11 +1,19 @@
-//! 舞台渲染状态与零每帧分配管线模型。
+//! 舞台渲染状态与 `wgpu` + `cosmic-text` 零每帧分配硬件渲染管线。
 //!
-//! 设计要点：
-//! 1. 预分配角色立绘槽位容量，状态重置时原地清空并复用底层缓冲区，避免帧循环堆内存抖动。
-//! 2. 台词切换时仅计算一次总字形数（后续对接 `cosmic-text` 字形图集），打字机推进只递增可见字形计数，绝不每帧重排文字。
+//! 模块划分：
+//! - 根模块：轻量可序列化舞台状态 `StageState`（供虚拟机推进与 Rollback 快照复用）。
+//! - `typography`：基于 `cosmic-text` 的跨平台一致排版与持久化架式字形图集。
+//! - `renderer`：支持原生 `HWND` / `NSView` 表面直通与无头离屏回读的单 DrawCall `wgpu` 渲染器。
+
+mod pipeline;
+pub mod renderer;
+pub mod typography;
 
 use avg_schema::Resolution;
+pub use pipeline::MAX_STAGE_QUADS;
+pub use renderer::{StageGpuRenderer, StageRenderError};
 use serde::{Deserialize, Serialize};
+pub use typography::{GLYPH_ATLAS_SIZE_PX, PositionedGlyph, TypographyAtlas};
 
 /// 默认预分配的同屏立绘槽位数，覆盖绝大多数视觉小说同屏人数上限。
 const INITIAL_PORTRAIT_CAPACITY: usize = 8;
@@ -146,5 +154,27 @@ mod tests {
 
         assert!(stage.advance_typewriter(5));
         assert_eq!(stage.dialogue.as_ref().map(|d| d.revealed_glyphs), Some(4));
+    }
+
+    #[test]
+    fn headless_wgpu_renders_stage_and_cosmic_text_glyphs() {
+        let Ok(mut renderer) = StageGpuRenderer::new_headless(320, 180) else {
+            // 无 GPU 适配器的极简容器环境下跳过硬件回读，有适配器（含 DirectX / SwiftShader / Warp）时必须校验像素。
+            return;
+        };
+
+        let mut stage = StageState::new();
+        stage.background_scene_id = Some("opening".to_owned());
+        stage.upsert_portrait("makoto", "characters/makoto.webp", 50.0, 55.0);
+        stage.set_dialogue_line(
+            Some("Makoto".to_owned()),
+            "AVG Studio 硬件渲染测试".to_owned(),
+        );
+        stage.reveal_all_glyphs();
+
+        let rgba = renderer.render_headless_rgba(&stage);
+        assert_eq!(rgba.len(), 320 * 180 * 4);
+        // 校验画面中确实绘制了非纯黑的背景、立绘与字形像素。
+        assert!(rgba.chunks_exact(4).any(|px| px[0] > 20 && px[2] > 40));
     }
 }

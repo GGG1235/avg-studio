@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+avg-stage = { path = "../avg-stage" }
 avg-studio-core = { path = "../avg-studio-core" }
 serde.workspace = true
 serde_json.workspace = true

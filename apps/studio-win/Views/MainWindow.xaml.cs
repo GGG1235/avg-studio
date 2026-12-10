@@ -1,10 +1,11 @@
 using System.Windows;
 using AvgStudio.Win.State;
+using Microsoft.Win32;
 
 namespace AvgStudio.Win.Views;
 
 /// <summary>
-/// Windows 主工作台窗口：仅负责将 UI 事件路由给 `StudioViewStore`，不在窗口层保存业务状态。
+/// Windows 主工作台窗口：装配原生 `StageViewportHost` 并路由菜单及检查器事件至 `StudioViewStore`。
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -15,14 +16,84 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         _store = store;
         DataContext = _store;
+        ViewportContainer.Child = new StageViewportHost(_store);
         Closed += (_, _) => _store.Dispose();
+    }
+
+    private void OnNewProjectClick(object sender, RoutedEventArgs e) => _store.CreateNewBlankProject();
+
+    private void OnOpenProjectClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = "AVG Project (*.json)|*.json" };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _store.OpenProjectFromDisk(dialog.FileName);
+        }
+    }
+
+    private void OnSaveProjectClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(_store.CurrentProjectFilePath))
+        {
+            _store.SaveProjectToDisk(_store.CurrentProjectFilePath);
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Filter = "AVG Project (*.json)|*.json",
+            FileName = "project.json"
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _store.SaveProjectToDisk(dialog.FileName);
+        }
+    }
+
+    private void OnExportGameClick(object sender, RoutedEventArgs e)
+    {
+        var folderDialog = new OpenFolderDialog();
+        if (folderDialog.ShowDialog(this) == true)
+        {
+            _store.ExportStandalonePackage(folderDialog.FolderName);
+        }
     }
 
     private void OnUndoClick(object sender, RoutedEventArgs e) => _store.Undo();
 
     private void OnRedoClick(object sender, RoutedEventArgs e) => _store.Redo();
 
-    private void OnInsertDialogueClick(object sender, RoutedEventArgs e) => _store.InsertSampleDialogue();
+    private void OnInsertDialogueClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("dialogue");
+
+    private void OnInsertNarrationClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("narration");
+
+    private void OnInsertSceneClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("scene");
+
+    private void OnInsertCharacterClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("characterStage");
+
+    private void OnInsertBranchClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("branch");
+
+    private void OnInsertIfClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("if");
+
+    private void OnInsertSetVarClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("setVar");
+
+    private void OnInsertSoundClick(object sender, RoutedEventArgs e) => _store.InsertStandardBlock("sound");
+
+    private void OnRemoveSelectedClick(object sender, RoutedEventArgs e) => _store.RemoveSelectedBlock();
+
+    private void OnApplyInspectorClick(object sender, RoutedEventArgs e) => _store.ApplyInspectorChanges();
+
+    private void OnPlayFromStartClick(object sender, RoutedEventArgs e) => _store.PlayFromStart();
+
+    private void OnPlayFromSelectedClick(object sender, RoutedEventArgs e) => _store.PlayFromSelected();
+
+    private void OnStepPreviewClick(object sender, RoutedEventArgs e) => _store.StepPreview();
+
+    private void OnRollbackPreviewClick(object sender, RoutedEventArgs e) => _store.RollbackPreview();
+
+    private void OnQuickSaveClick(object sender, RoutedEventArgs e) => _store.QuickSavePreview();
+
+    private void OnQuickLoadClick(object sender, RoutedEventArgs e) => _store.QuickLoadPreview();
 
     private void OnSwitchZhCnClick(object sender, RoutedEventArgs e) => _store.SwitchLocale("zh-CN");
 

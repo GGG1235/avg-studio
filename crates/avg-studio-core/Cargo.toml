@@ -8,6 +8,7 @@ license.workspace = true
 avg-i18n = { path = "../avg-i18n" }
 avg-schema = { path = "../avg-schema" }
 avg-stage = { path = "../avg-stage" }
+avg-vfs = { path = "../avg-vfs" }
 avg-vm = { path = "../avg-vm" }
 serde.workspace = true
 serde_json.workspace = true

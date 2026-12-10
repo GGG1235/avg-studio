@@ -1,11 +1,9 @@
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace AvgStudio.Win.Interop;
 
 /// <summary>
-/// 与 Rust `avg-ffi` 动态库通信的原生 C-ABI 绑定层。
-/// 所有返回的非空 UTF-8 指针均在此处立即解码为托管字符串并调用 `avg_string_free` 归还内存，防止跨边界泄漏。
+/// 与 Rust `avg-ffi` 动态库通信的原生 C-ABI 绑定层（含 Win32 子窗口句柄直通 `wgpu` 接口）。
 /// </summary>
 internal static partial class AvgFfiNative
 {
@@ -29,6 +27,20 @@ internal static partial class AvgFfiNative
     [LibraryImport(DllName, EntryPoint = "avg_studio_snapshot_json")]
     private static partial nint SnapshotJsonRaw(nint handle);
 
+    [LibraryImport(DllName, EntryPoint = "avg_studio_attach_win32_viewport")]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static partial bool AttachWin32Viewport(nint handle, nint hwnd, uint width, uint height);
+
+    [LibraryImport(DllName, EntryPoint = "avg_studio_resize_viewport")]
+    internal static partial void ResizeViewport(nint handle, uint width, uint height);
+
+    [LibraryImport(DllName, EntryPoint = "avg_studio_render_viewport")]
+    [return: MarshalAs(UnmanagedType.I1)]
+    internal static partial bool RenderViewport(nint handle);
+
+    [LibraryImport(DllName, EntryPoint = "avg_studio_detach_viewport")]
+    internal static partial void DetachViewport(nint handle);
+
     [LibraryImport(DllName, EntryPoint = "avg_string_free")]
     private static partial void FreeString(nint ptr);
 
@@ -41,7 +53,7 @@ internal static partial class AvgFfiNative
 
     internal static string SnapshotJson(nint handle) => ConsumeRustString(SnapshotJsonRaw(handle));
 
-    private static unsafe string ConsumeRustString(nint ptr)
+    private static string ConsumeRustString(nint ptr)
     {
         if (ptr == nint.Zero)
         {

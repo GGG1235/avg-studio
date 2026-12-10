@@ -6,13 +6,15 @@ import QuartzCore
 import SwiftUI
 
 /// 单条指令积木的不可变值类型视图项。
-struct BlockRowItem: Identifiable, Sendable {
+struct BlockRowItem: Identifiable, Hashable, Sendable {
     let id: String
+    let kind: String
     let title: String
-    let summary: String
+    let primaryText: String
+    let secondaryText: String
 }
 
-/// macOS 原生壳主线程状态仓库（严格隔离在 `@MainActor`，所有文本与状态均由 Rust `avg-ffi` 驱动）。
+/// macOS 原生壳主线程状态仓库（严格隔离在 `@MainActor`，包含 `CAMetalLayer` 硬件表面挂载与全部 M1 工作流指令）。
 @MainActor
 @Observable
 final class StudioMacStore {
@@ -23,20 +25,44 @@ final class StudioMacStore {
     private(set) var redoCount: Int = 0
     private(set) var blocks: [BlockRowItem] = []
 
+    var selectedBlockId: String?
+    var editPrimaryText: String = ""
+    var editSecondaryText: String = ""
+
     init() {
         self.handle = avg_studio_create()
         reloadSnapshot()
     }
 
-    /// 显式释放底层 Rust 实例句柄。
     func shutdown() {
         if let active = handle {
+            avg_studio_detach_viewport(active)
             avg_studio_destroy(active)
             handle = nil
         }
     }
 
-    /// 按键查询当前激活语言下的界面译文；访问 `localeRevision` 使 SwiftUI 在语言热切换时自动重绘依赖视图。
+    func attachMacOSViewport(_ view: NSView) {
+        guard let active = handle else { return }
+        let rawPtr = Unmanaged.passUnretained(view).toOpaque()
+        let scale = view.window?.backingScaleFactor ?? 2.0
+        let width = UInt32(max(1.0, view.bounds.width * scale))
+        let height = UInt32(max(1.0, view.bounds.height * scale))
+        _ = avg_studio_attach_macos_viewport(active, rawPtr, width, height)
+        _ = avg_studio_render_viewport(active)
+    }
+
+    func resizeMacOSViewport(width: UInt32, height: UInt32) {
+        guard let active = handle else { return }
+        avg_studio_resize_viewport(active, max(1, width), max(1, height))
+        _ = avg_studio_render_viewport(active)
+    }
+
+    func renderViewport() {
+        guard let active = handle else { return }
+        _ = avg_studio_render_viewport(active)
+    }
+
     func t(_ key: String) -> String {
         _ = localeRevision
         guard let active = handle else { return "" }
@@ -45,29 +71,186 @@ final class StudioMacStore {
         }
     }
 
-    /// 运行时热切换界面语言（默认 `zh-CN`，可无缝切至 `en-US`）。
     func switchLocale(_ code: String) {
-        let cmd = #"{"cmd":"set_locale","locale":"\#(code)"}"#
-        dispatchCommandJson(cmd)
+        dispatchCommandObject(["cmd": "set_locale", "locale": code], reload: true)
         localeRevision &+= 1
-        reloadSnapshot()
     }
 
-    func undo() {
-        dispatchCommandJson(#"{"cmd":"undo"}"#)
-        reloadSnapshot()
+    func createNewBlankProject() {
+        dispatchCommandObject(
+            ["cmd": "create_blank_project", "project_id": "proj-new", "project_name": "New Project"],
+            reload: true
+        )
     }
 
-    func redo() {
-        dispatchCommandJson(#"{"cmd":"redo"}"#)
-        reloadSnapshot()
+    func openProjectPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            dispatchCommandObject(["cmd": "open_project_file", "path": url.path], reload: true)
+        }
     }
 
-    private func dispatchCommandJson(_ json: String) {
-        guard let active = handle else { return }
+    func saveProjectPanel() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "project.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            dispatchCommandObject(["cmd": "save_project_file", "path": url.path], reload: false)
+        }
+    }
+
+    func exportStandalonePanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            dispatchCommandObject(["cmd": "export_standalone_package", "output_dir": url.path], reload: false)
+        }
+    }
+
+    func insertStandardBlock(_ kind: String) {
+        let blockId = "blk-\(kind)-\(revision + 1)"
+        var blockObj: [String: Any] = ["type": kind, "id": blockId]
+        switch kind {
+        case "dialogue":
+            blockObj["speaker"] = "Makoto"
+            blockObj["text"] = "..."
+        case "scene":
+            blockObj["scene_id"] = "classroom"
+            blockObj["background_uri"] = "backgrounds/classroom.webp"
+            blockObj["transition_ms"] = 500
+        case "characterStage":
+            blockObj["character_id"] = "makoto"
+            blockObj["portrait_uri"] = "characters/makoto.webp"
+            blockObj["x_percent"] = 50.0
+            blockObj["y_percent"] = 55.0
+        case "branch":
+            blockObj["options"] = [
+                ["label": "Option A", "target_fragment_id": "frag-main"],
+                ["label": "Option B", "target_fragment_id": "frag-main"]
+            ]
+        case "if":
+            blockObj["variable_key"] = "affection"
+            blockObj["op"] = "gte"
+            blockObj["expected"] = 10
+            blockObj["then_blocks"] = []
+            blockObj["else_blocks"] = []
+        case "setVar":
+            blockObj["variable_key"] = "affection"
+            blockObj["value"] = 10
+        case "sound":
+            blockObj["channel"] = "bgm"
+            blockObj["audio_uri"] = "bgm/theme.ogg"
+            blockObj["loop_playback"] = true
+        default:
+            blockObj["text"] = "..."
+        }
+
+        dispatchCommandObject(
+            [
+                "cmd": "insert_block",
+                "chapter_id": "ch-01",
+                "fragment_id": "frag-main",
+                "index": blocks.count,
+                "block": blockObj
+            ],
+            reload: true
+        )
+    }
+
+    func removeSelectedBlock() {
+        guard let targetId = selectedBlockId else { return }
+        dispatchCommandObject(
+            [
+                "cmd": "remove_block",
+                "chapter_id": "ch-01",
+                "fragment_id": "frag-main",
+                "block_id": targetId
+            ],
+            reload: true
+        )
+        selectedBlockId = nil
+    }
+
+    func syncSelectionToInspector() {
+        guard let targetId = selectedBlockId,
+              let row = blocks.first(where: { $0.id == targetId })
+        else {
+            editPrimaryText = ""
+            editSecondaryText = ""
+            return
+        }
+        editPrimaryText = row.primaryText
+        editSecondaryText = row.secondaryText
+    }
+
+    func applyInspectorChanges() {
+        guard let targetId = selectedBlockId,
+              let row = blocks.first(where: { $0.id == targetId })
+        else { return }
+
+        var blockObj: [String: Any] = ["type": row.kind, "id": row.id]
+        switch row.kind {
+        case "dialogue":
+            blockObj["speaker"] = editSecondaryText
+            blockObj["text"] = editPrimaryText
+        case "narration":
+            blockObj["text"] = editPrimaryText
+        case "scene":
+            blockObj["scene_id"] = editSecondaryText
+            blockObj["background_uri"] = editPrimaryText
+            blockObj["transition_ms"] = 500
+        case "characterStage":
+            blockObj["character_id"] = editSecondaryText
+            blockObj["portrait_uri"] = editPrimaryText
+            blockObj["x_percent"] = 50.0
+            blockObj["y_percent"] = 55.0
+        case "sound":
+            blockObj["channel"] = "bgm"
+            blockObj["audio_uri"] = editPrimaryText
+            blockObj["loop_playback"] = true
+        default:
+            return
+        }
+
+        dispatchCommandObject(
+            [
+                "cmd": "replace_block",
+                "chapter_id": "ch-01",
+                "fragment_id": "frag-main",
+                "block": blockObj
+            ],
+            reload: true
+        )
+    }
+
+    func playFromStart() { dispatchCommandObject(["cmd": "start_preview_from_start"], reload: false) }
+    func playFromSelected() {
+        guard let targetId = selectedBlockId else { return }
+        dispatchCommandObject(["cmd": "start_preview_at_block", "block_id": targetId], reload: false)
+    }
+    func stepPreview() { dispatchCommandObject(["cmd": "step_preview"], reload: false) }
+    func rollbackPreview() { dispatchCommandObject(["cmd": "rollback_preview", "steps": 1], reload: false) }
+    func quickSavePreview() { dispatchCommandObject(["cmd": "save_preview_slot", "slot_index": 1], reload: false) }
+    func quickLoadPreview() { dispatchCommandObject(["cmd": "load_preview_slot", "slot_index": 1], reload: false) }
+    func undo() { dispatchCommandObject(["cmd": "undo"], reload: true) }
+    func redo() { dispatchCommandObject(["cmd": "redo"], reload: true) }
+
+    private func dispatchCommandObject(_ obj: [String: Any], reload: Bool) {
+        guard let active = handle,
+              let data = try? JSONSerialization.data(withJSONObject: obj),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+
         _ = json.withCString { cJson in
             consumeRustString(avg_studio_dispatch_command_json(active, cJson))
         }
+        if reload {
+            reloadSnapshot()
+        }
+        renderViewport()
     }
 
     private func reloadSnapshot() {
@@ -75,9 +258,7 @@ final class StudioMacStore {
         let raw = consumeRustString(avg_studio_snapshot_json(active))
         guard let data = raw.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            return
-        }
+        else { return }
 
         revision = (root["revision"] as? NSNumber)?.uint64Value ?? revision
         undoCount = (root["undo_count"] as? NSNumber)?.intValue ?? 0
@@ -94,9 +275,35 @@ final class StudioMacStore {
             for item in rawBlocks {
                 let id = (item["id"] as? String) ?? ""
                 let kind = (item["type"] as? String) ?? "narration"
-                let titleKey = kind == "scene" ? "block.scene.title" : "block.narration.title"
-                let summary = (item["text"] as? String) ?? id
-                parsed.append(BlockRowItem(id: id, title: t(titleKey), summary: summary))
+                let titleKey: String
+                switch kind {
+                case "dialogue": titleKey = "block.dialogue.title"
+                case "scene": titleKey = "block.scene.title"
+                case "characterStage": titleKey = "block.character_stage.title"
+                case "branch": titleKey = "block.branch.title"
+                case "if": titleKey = "block.if.title"
+                case "setVar": titleKey = "block.set_var.title"
+                case "sound": titleKey = "block.sound.title"
+                default: titleKey = "block.narration.title"
+                }
+                let primary = (item["text"] as? String)
+                    ?? (item["background_uri"] as? String)
+                    ?? (item["portrait_uri"] as? String)
+                    ?? (item["audio_uri"] as? String)
+                    ?? id
+                let secondary = (item["speaker"] as? String)
+                    ?? (item["scene_id"] as? String)
+                    ?? (item["character_id"] as? String)
+                    ?? ""
+                parsed.append(
+                    BlockRowItem(
+                        id: id,
+                        kind: kind,
+                        title: t(titleKey),
+                        primaryText: primary,
+                        secondaryText: secondary
+                    )
+                )
             }
         }
         blocks = parsed
@@ -109,16 +316,49 @@ final class StudioMacStore {
     }
 }
 
-/// 承载 `CAMetalLayer` 的原生 AppKit 视图包装器，供 Rust `wgpu` Metal 后端零拷贝绑定渲染表面。
+/// 承载 `CAMetalLayer` 并自动同步窗口尺寸变化的原生 AppKit 视图宿主。
+final class MetalHostNSView: NSView {
+    weak var store: StudioMacStore?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer = CAMetalLayer()
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            store?.attachMacOSViewport(self)
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        let scale = window?.backingScaleFactor ?? 2.0
+        store?.resizeMacOSViewport(
+            width: UInt32(max(1.0, newSize.width * scale)),
+            height: UInt32(max(1.0, newSize.height * scale))
+        )
+    }
+}
+
 struct MetalStageHostView: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer = CAMetalLayer()
+    let store: StudioMacStore
+
+    func makeNSView(context: Context) -> MetalHostNSView {
+        let view = MetalHostNSView(frame: .zero)
+        view.store = store
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: MetalHostNSView, context: Context) {
+        nsView.store = store
+    }
 }
 
 /// macOS 原生工作台应用入口与系统级菜单栏绑定。
@@ -129,33 +369,70 @@ struct StudioMacApp: App {
     var body: some Scene {
         WindowGroup(store.t("app.title")) {
             NavigationSplitView {
-                List(store.blocks) { block in
+                List(store.blocks, selection: $store.selectedBlockId) { block in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(block.title).font(.headline)
-                        Text(block.summary).font(.subheadline).foregroundStyle(.secondary)
+                        Text(block.primaryText).font(.subheadline).foregroundStyle(.secondary)
                     }
+                    .tag(block.id)
+                }
+                .onChange(of: store.selectedBlockId) { _, _ in
+                    store.syncSelectionToInspector()
                 }
                 .navigationTitle(store.t("panel.blocks.title"))
             } content: {
-                ZStack {
-                    MetalStageHostView()
-                    Text(store.t("panel.stage.placeholder_hint"))
-                        .foregroundStyle(.secondary)
-                }
-                .navigationTitle(store.t("panel.stage.title"))
+                MetalStageHostView(store: store)
+                    .navigationTitle(store.t("panel.stage.title"))
             } detail: {
-                Text(store.t("panel.inspector.empty"))
-                    .foregroundStyle(.secondary)
-                    .padding()
-                    .navigationTitle(store.t("panel.inspector.title"))
+                Form {
+                    TextField(store.t("inspector.field.speaker"), text: $store.editSecondaryText)
+                    TextEditor(text: $store.editPrimaryText)
+                        .frame(minHeight: 120)
+                    Button(store.t("inspector.action.apply")) {
+                        store.applyInspectorChanges()
+                    }
+                    .disabled(store.selectedBlockId == nil)
+                }
+                .padding()
+                .navigationTitle(store.t("panel.inspector.title"))
             }
         }
         .commands {
+            CommandMenu(store.t("menu.file")) {
+                Button(store.t("menu.file.new_project")) { store.createNewBlankProject() }
+                    .keyboardShortcut("n", modifiers: .command)
+                Button(store.t("menu.file.open_project")) { store.openProjectPanel() }
+                    .keyboardShortcut("o", modifiers: .command)
+                Button(store.t("menu.file.save_project")) { store.saveProjectPanel() }
+                    .keyboardShortcut("s", modifiers: .command)
+                Divider()
+                Button(store.t("menu.file.export_game")) { store.exportStandalonePanel() }
+            }
             CommandMenu(store.t("menu.edit")) {
                 Button(store.t("menu.edit.undo")) { store.undo() }
                     .keyboardShortcut("z", modifiers: .command)
                 Button(store.t("menu.edit.redo")) { store.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
+                Divider()
+                Button(store.t("menu.edit.insert_dialogue")) { store.insertStandardBlock("dialogue") }
+                Button(store.t("menu.edit.insert_narration")) { store.insertStandardBlock("narration") }
+                Button(store.t("menu.edit.insert_scene")) { store.insertStandardBlock("scene") }
+                Button(store.t("menu.edit.insert_character")) { store.insertStandardBlock("characterStage") }
+                Button(store.t("menu.edit.insert_branch")) { store.insertStandardBlock("branch") }
+                Button(store.t("menu.edit.insert_if")) { store.insertStandardBlock("if") }
+                Button(store.t("menu.edit.insert_set_var")) { store.insertStandardBlock("setVar") }
+                Button(store.t("menu.edit.insert_sound")) { store.insertStandardBlock("sound") }
+                Divider()
+                Button(store.t("menu.edit.remove_selected")) { store.removeSelectedBlock() }
+            }
+            CommandMenu(store.t("menu.preview")) {
+                Button(store.t("menu.preview.play_from_start")) { store.playFromStart() }
+                Button(store.t("menu.preview.play_from_selected")) { store.playFromSelected() }
+                Button(store.t("menu.preview.step_forward")) { store.stepPreview() }
+                Button(store.t("menu.preview.rollback_step")) { store.rollbackPreview() }
+                Divider()
+                Button(store.t("menu.preview.quick_save")) { store.quickSavePreview() }
+                Button(store.t("menu.preview.quick_load")) { store.quickLoadPreview() }
             }
             CommandMenu(store.t("menu.language")) {
                 Button(store.t("menu.language.zh_cn")) { store.switchLocale("zh-CN") }

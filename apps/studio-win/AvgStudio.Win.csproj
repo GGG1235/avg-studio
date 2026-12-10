@@ -9,4 +9,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\target\debug\avg_ffi.dll"
+          Condition="Exists('..\..\target\debug\avg_ffi.dll')"
+          CopyToOutputDirectory="PreserveNewest"
+          Link="avg_ffi.dll" />
+  </ItemGroup>
 </Project>

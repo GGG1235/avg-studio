@@ -1,0 +1,16 @@
+[package]
+name = "avg-player-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+avg-schema = { path = "../avg-schema" }
+avg-stage = { path = "../avg-stage" }
+avg-vfs = { path = "../avg-vfs" }
+avg-vm = { path = "../avg-vm" }
+serde_json.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

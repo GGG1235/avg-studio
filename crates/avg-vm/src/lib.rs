@@ -7,7 +7,7 @@
 
 use avg_schema::{
     AudioChannel, BlockId, ChapterId, ChoiceOption, CompareOp, ENTRY_FRAGMENT_NAME, FragmentId,
-    Project, StoryBlock, VariableValue,
+    Project, SaveSlot, StoryBlock, VariableValue,
 };
 use avg_stage::StageState;
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,13 @@ pub enum VmError {
     /// 玩家提交的分支选项下标越界或当前并未处于分支等待态。
     #[error("invalid branch choice index: {0}")]
     InvalidBranchChoice(usize),
+
+    /// 存档数据指向的章节或片段在当前工程版本中无法解析。
+    #[error("save slot target chapter '{chapter_id}' or fragment '{fragment_id}' not found")]
+    SaveTargetNotFound {
+        chapter_id: String,
+        fragment_id: String,
+    },
 }
 
 /// 单步可逆回滚帧快照（利用 `Arc` 共享未发生突变的变量表）。
@@ -219,6 +226,80 @@ impl StoryVm {
     /// 返回当前所处章节 ID。
     pub fn current_chapter_id(&self) -> &ChapterId {
         &self.project.chapters[self.chapter_index].id
+    }
+
+    /// 捕获当前交互停顿点的持久化存档槽位（记录精确剧本游标与已提交变量快照）。
+    pub fn capture_save_slot(&self, slot_index: u32, timestamp_utc_ms: u64) -> SaveSlot {
+        let summary_text = self
+            .stage
+            .dialogue
+            .as_ref()
+            .map(|d| d.text.clone())
+            .unwrap_or_default();
+
+        SaveSlot {
+            slot_index,
+            timestamp_utc_ms,
+            chapter_id: self.current_chapter_id().clone(),
+            fragment_id: self.fragment_id.clone(),
+            block_index: self.block_index.saturating_sub(1),
+            summary_text,
+            variables: (*self.variables).clone(),
+        }
+    }
+
+    /// 从持久化存档槽位确定性恢复舞台视觉层、变量快照与当前交互停顿点。
+    pub fn restore_save_slot(&mut self, slot: &SaveSlot) -> Result<VmStepOutcome, VmError> {
+        let ch_idx = self
+            .project
+            .chapters
+            .iter()
+            .position(|c| c.id == slot.chapter_id)
+            .ok_or_else(|| VmError::SaveTargetNotFound {
+                chapter_id: slot.chapter_id.0.clone(),
+                fragment_id: slot.fragment_id.0.clone(),
+            })?;
+
+        let has_frag = self.project.chapters[ch_idx]
+            .fragments
+            .iter()
+            .any(|f| f.id == slot.fragment_id);
+        if !has_frag {
+            return Err(VmError::SaveTargetNotFound {
+                chapter_id: slot.chapter_id.0.clone(),
+                fragment_id: slot.fragment_id.0.clone(),
+            });
+        }
+
+        self.chapter_index = ch_idx;
+        self.fragment_id = slot.fragment_id.clone();
+        self.block_index = 0;
+        self.pending_choices = None;
+        self.rollback_history.clear();
+        self.stage.clear_reusing_capacity();
+
+        // 仅回放存档游标之前的场景、立绘与背景音乐设置以重建舞台，变量表严格以存档值覆盖。
+        while self.block_index < slot.block_index {
+            let Some(block) = self.current_block().cloned() else {
+                break;
+            };
+            self.block_index += 1;
+            match &block {
+                StoryBlock::Scene { .. }
+                | StoryBlock::CharacterStage { .. }
+                | StoryBlock::Sound { .. } => {
+                    let _ = self.execute_single_block(&block);
+                }
+                StoryBlock::Dialogue { .. }
+                | StoryBlock::Narration { .. }
+                | StoryBlock::Branch { .. }
+                | StoryBlock::If { .. }
+                | StoryBlock::SetVar { .. } => {}
+            }
+        }
+
+        self.variables = Arc::new(slot.variables.clone());
+        Ok(self.step())
     }
 
     fn capture_rollback_frame(&mut self) {
@@ -441,6 +522,26 @@ mod tests {
         assert_eq!(
             vm.stage().dialogue.as_ref().map(|d| d.text.as_str()),
             Some("第一句台词")
+        );
+
+        // 在第一句处存档，继续推进到第二句后读档，必须精确还原至第一句与好感度 10。
+        let saved = vm.capture_save_slot(1, 1_700_000_000_000);
+        let _ = vm.step();
+        assert_eq!(
+            vm.variables().get("affection"),
+            Some(&VariableValue::Int(25))
+        );
+
+        let restored = vm.restore_save_slot(&saved).expect("读档必须成功");
+        assert_eq!(
+            restored,
+            VmStepOutcome::WaitingForAdvance {
+                block_id: BlockId("b2".to_owned())
+            }
+        );
+        assert_eq!(
+            vm.variables().get("affection"),
+            Some(&VariableValue::Int(10))
         );
     }
 }
