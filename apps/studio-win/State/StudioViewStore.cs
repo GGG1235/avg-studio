@@ -46,6 +46,11 @@ public sealed record FlowEdgeCurve(Geometry PathGeometry);
 public sealed record FragmentTabItem(string FragmentId, string Name, bool IsActive, string BorderHex);
 
 /// <summary>
+/// 欢迎页历史项目 / 示例工程条目（持久化至 `%LOCALAPPDATA%\AvgStudio\recent_projects.json`）。
+/// </summary>
+public sealed record RecentProjectItem(string Name, string FilePath, string LastOpenedLabel);
+
+/// <summary>
 /// 素材库中的单个资源缩略图卡片（支持 PNG/JPG/WebP 实时缩略图与音频条目）。
 /// </summary>
 public sealed record AssetTileItem(
@@ -93,39 +98,160 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
     private double _skinCornerRadius = 14.0;
     private long? _latestSnapshotId;
     private string _statusBanner = string.Empty;
+    private bool _isWelcomeOpen = true;
 
     public StudioViewStore()
     {
         _handle = AvgFfiNative.Create();
-        TryAutoLoadBundledShowcase();
+        LoadRecentProjects();
         ReloadFromCoreSnapshot();
-        StartWatchingCurrentProject();
     }
 
-    /// <summary>
-    /// 若仓库示例工程 `examples/starlight-atelier/project.json` 存在则自动打开，令首次启动即呈现完整动画风 CG 与立绘。
-    /// </summary>
-    private void TryAutoLoadBundledShowcase()
+    private static string RecentProjectsFilePath =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AvgStudio",
+            "recent_projects.json");
+
+    private void LoadRecentProjects()
     {
+        RecentProjects.Clear();
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
+        if (File.Exists(RecentProjectsFilePath))
+        {
+            try
+            {
+                string raw = File.ReadAllText(RecentProjectsFilePath);
+                List<RecentProjectItem>? saved = JsonSerializer.Deserialize<List<RecentProjectItem>>(raw);
+                if (saved is not null)
+                {
+                    foreach (RecentProjectItem item in saved)
+                    {
+                        if (File.Exists(item.FilePath) && seen.Add(item.FilePath))
+                        {
+                            RecentProjects.Add(item);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 历史列表文件损坏时忽略并重新构建
+            }
+        }
+
+        // 将仓库内置示例工程作为可选条目列出（不自动加载，由用户自行点击决定）
         string? dir = AppContext.BaseDirectory;
         for (int depth = 0; depth < 7 && !string.IsNullOrEmpty(dir); depth++)
         {
-            string atelier = Path.Combine(dir, "examples", "starlight-atelier", "project.json");
-            if (File.Exists(atelier))
+            foreach (string slug in new[] { "starlight-atelier", "showcase-galgame" })
             {
-                _currentProjectFilePath = atelier;
-                DispatchAndRefresh(new { cmd = "open_project_file", path = atelier }, reloadList: false);
-                return;
-            }
-            string fallback = Path.Combine(dir, "examples", "showcase-galgame", "project.json");
-            if (File.Exists(fallback))
-            {
-                _currentProjectFilePath = fallback;
-                DispatchAndRefresh(new { cmd = "open_project_file", path = fallback }, reloadList: false);
-                return;
+                string candidate = Path.Combine(dir, "examples", slug, "project.json");
+                if (File.Exists(candidate) && seen.Add(candidate))
+                {
+                    RecentProjects.Add(new RecentProjectItem(
+                        ReadProjectDisplayName(candidate, slug),
+                        candidate,
+                        "Example"));
+                }
             }
             dir = Directory.GetParent(dir)?.FullName;
         }
+        Notify(nameof(HasRecentProjects));
+        Notify(nameof(EmptyRecentVisibility));
+    }
+
+    private void RecordRecentProject(string filePath)
+    {
+        string full = Path.GetFullPath(filePath);
+        string name = ReadProjectDisplayName(full, Path.GetFileName(Path.GetDirectoryName(full)) ?? "Project");
+        string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+
+        for (int i = RecentProjects.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(RecentProjects[i].FilePath, full, StringComparison.OrdinalIgnoreCase))
+            {
+                RecentProjects.RemoveAt(i);
+            }
+        }
+        RecentProjects.Insert(0, new RecentProjectItem(name, full, stamp));
+        while (RecentProjects.Count > 12)
+        {
+            RecentProjects.RemoveAt(RecentProjects.Count - 1);
+        }
+
+        try
+        {
+            string? dir = Path.GetDirectoryName(RecentProjectsFilePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            File.WriteAllText(
+                RecentProjectsFilePath,
+                JsonSerializer.Serialize(RecentProjects.ToList(), new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch
+        {
+            // 写历史记录失败不影响主编辑流程
+        }
+        Notify(nameof(HasRecentProjects));
+        Notify(nameof(EmptyRecentVisibility));
+    }
+
+    private static string ReadProjectDisplayName(string projectJsonPath, string fallback)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(projectJsonPath));
+            if (doc.RootElement.TryGetProperty("name", out JsonElement nameEl)
+                && nameEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(nameEl.GetString()))
+            {
+                return nameEl.GetString()!;
+            }
+        }
+        catch
+        {
+            // 回退目录名
+        }
+        return fallback;
+    }
+
+    public ObservableCollection<RecentProjectItem> RecentProjects { get; } = [];
+
+    public bool HasRecentProjects => RecentProjects.Count > 0;
+
+    public System.Windows.Visibility EmptyRecentVisibility =>
+        RecentProjects.Count == 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public bool IsWelcomeOpen
+    {
+        get => _isWelcomeOpen;
+        private set
+        {
+            if (_isWelcomeOpen == value)
+            {
+                return;
+            }
+            _isWelcomeOpen = value;
+            Notify(nameof(IsWelcomeOpen));
+            Notify(nameof(WelcomeVisibility));
+            Notify(nameof(EditorVisibility));
+        }
+    }
+
+    public System.Windows.Visibility WelcomeVisibility =>
+        _isWelcomeOpen ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public System.Windows.Visibility EditorVisibility =>
+        _isWelcomeOpen ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+
+    public void ReturnToWelcome()
+    {
+        LoadRecentProjects();
+        IsWelcomeOpen = true;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -331,6 +457,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         DispatchAndRefresh(
             new { cmd = "create_blank_project", project_id = "proj-new", project_name = "New Project" },
             reloadList: true);
+        IsWelcomeOpen = false;
     }
 
     public void OpenProjectFromDisk(string filePath)
@@ -339,6 +466,8 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         _statusBanner = string.Empty;
         DispatchAndRefresh(new { cmd = "open_project_file", path = filePath }, reloadList: true);
         StartWatchingCurrentProject();
+        RecordRecentProject(filePath);
+        IsWelcomeOpen = false;
     }
 
     public void SaveProjectToDisk(string filePath)
@@ -347,6 +476,7 @@ public sealed class StudioViewStore : INotifyPropertyChanged, IDisposable
         _lastSelfSaveUtc = DateTime.UtcNow;
         DispatchAndRefresh(new { cmd = "save_project_file", path = filePath }, reloadList: false);
         StartWatchingCurrentProject();
+        RecordRecentProject(filePath);
     }
 
     /// <summary>

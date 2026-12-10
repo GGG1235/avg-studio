@@ -2,6 +2,7 @@
   "app.title": "AVG Studio クリエイト工房",
   "app.subtitle": "高性能クロスプラットフォーム・ビジュアルノベル＆インタラクティブ演出エンジン",
   "menu.file": "ファイル",
+  "menu.file.welcome": "プロジェクトランチャー...",
   "menu.file.new_project": "新規プロジェクト",
   "menu.file.open_project": "プロジェクトを開く...",
   "menu.file.save_project": "プロジェクトを保存",
@@ -227,5 +228,13 @@
   "skin.bg_frost": "フロストホワイト",
   "skin.opacity": "枠の不透明度",
   "skin.radius": "角丸半径 (px)",
-  "skin.reset": "スキン初期化"
+  "skin.reset": "スキン初期化",
+  "welcome.title": "おかえりなさい",
+  "welcome.subtitle": "新規プロジェクトを作成するか、履歴・サンプルプロジェクトから制作を再開してください",
+  "welcome.new_project": "+ 新規プロジェクト作成",
+  "welcome.new_project_desc": "デフォルト章と 11 UI スロット付きの 16:9 ビジュアルノベルを新規作成します",
+  "welcome.open_project": "既存プロジェクトを開く...",
+  "welcome.open_project_desc": "ローカルディスクから project.json を選択して読み込みます",
+  "welcome.recent_title": "最近開いたプロジェクト・サンプル",
+  "welcome.recent_empty": "履歴はまだありません。上のボタンから新規作成または開いてください"
 }

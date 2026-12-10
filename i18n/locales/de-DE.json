@@ -2,6 +2,7 @@
   "app.title": "AVG Studio Werkstatt",
   "app.subtitle": "Hochleistungs-Visual-Novel- & interaktive Erzähl-Engine",
   "menu.file": "Datei",
+  "menu.file.welcome": "Projekt-Startseite...",
   "menu.file.new_project": "Neues Projekt",
   "menu.file.open_project": "Projekt öffnen...",
   "menu.file.save_project": "Projekt speichern",
@@ -227,5 +228,13 @@
   "skin.bg_frost": "Frostweiß",
   "skin.opacity": "Deckkraft",
   "skin.radius": "Eckenradius (px)",
-  "skin.reset": "Skin zurücksetzen"
+  "skin.reset": "Skin zurücksetzen",
+  "welcome.title": "Willkommen zurück",
+  "welcome.subtitle": "Erstelle ein neues Visual-Novel-Projekt oder öffne ein zuletzt verwendetes Projekt",
+  "welcome.new_project": "+ Neues Projekt",
+  "welcome.new_project_desc": "Starte ein leeres 16:9-Projekt mit Standardkapitel und 11 UI-Slots",
+  "welcome.open_project": "Projekt öffnen...",
+  "welcome.open_project_desc": "Wähle eine lokale project.json-Datei von der Festplatte",
+  "welcome.recent_title": "Zuletzt geöffnete & Beispielprojekte",
+  "welcome.recent_empty": "Noch keine Projekte — oben neu erstellen oder öffnen"
 }

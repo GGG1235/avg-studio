@@ -58,7 +58,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnReturnWelcomeClick(object sender, RoutedEventArgs e) => _store.ReturnToWelcome();
+
     private void OnNewProjectClick(object sender, RoutedEventArgs e) => _store.CreateNewBlankProject();
+
+    private void OnOpenRecentProjectClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string path } && System.IO.File.Exists(path))
+        {
+            _store.OpenProjectFromDisk(path);
+        }
+    }
 
     private void OnOpenProjectClick(object sender, RoutedEventArgs e)
     {

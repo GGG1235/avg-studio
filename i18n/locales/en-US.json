@@ -2,6 +2,7 @@
   "app.title": "AVG Studio",
   "app.subtitle": "High-Performance Cross-Platform Visual Novel & Narrative Engine",
   "menu.file": "File",
+  "menu.file.welcome": "Project Launcher...",
   "menu.file.new_project": "New Project",
   "menu.file.open_project": "Open Project...",
   "menu.file.save_project": "Save Project",
@@ -227,5 +228,13 @@
   "skin.bg_frost": "Light Frost",
   "skin.opacity": "Dialogue Opacity",
   "skin.radius": "Corner Radius (px)",
-  "skin.reset": "Reset Skin"
+  "skin.reset": "Reset Skin",
+  "welcome.title": "Welcome Back",
+  "welcome.subtitle": "Create a new blank visual novel project or open a recent / bundled example project",
+  "welcome.new_project": "+ New Blank Project",
+  "welcome.new_project_desc": "Start a fresh 16:9 visual novel project with default chapters and 11 UI slots",
+  "welcome.open_project": "Open Existing Project...",
+  "welcome.open_project_desc": "Browse local disk for a project.json to resume your work",
+  "welcome.recent_title": "Recent & Example Projects",
+  "welcome.recent_empty": "No recent projects yet — create or open one above"
 }

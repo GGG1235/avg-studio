@@ -2,6 +2,7 @@
   "app.title": "AVG Studio 创作工坊",
   "app.subtitle": "高性能跨平台视觉小说与互动叙事引擎",
   "menu.file": "文件",
+  "menu.file.welcome": "项目启动台...",
   "menu.file.new_project": "新建项目",
   "menu.file.open_project": "打开项目...",
   "menu.file.save_project": "保存项目",
@@ -227,5 +228,13 @@
   "skin.bg_frost": "浅磨砂白",
   "skin.opacity": "对话框透明度",
   "skin.radius": "毛玻璃圆角 (px)",
-  "skin.reset": "恢复默认皮肤"
+  "skin.reset": "恢复默认皮肤",
+  "welcome.title": "欢迎回来",
+  "welcome.subtitle": "选择新建空白视觉小说项目，或从历史项目与示例工程继续创作",
+  "welcome.new_project": "+ 新建空白项目",
+  "welcome.new_project_desc": "创建一个全新的 16:9 视觉小说工程，内置默认章节与 11 槽位主题",
+  "welcome.open_project": "打开已有项目...",
+  "welcome.open_project_desc": "从本地磁盘选择 project.json 打开已有作品或团队共享工程",
+  "welcome.recent_title": "历史项目与内置示例",
+  "welcome.recent_empty": "暂无历史项目，点击上方新建或打开工程"
 }

@@ -60,6 +60,8 @@
 
           <Menu VerticalAlignment="Center">
             <MenuItem Header="{Binding [menu.file]}">
+              <MenuItem Header="{Binding [menu.file.welcome]}" Click="OnReturnWelcomeClick" />
+              <Separator />
               <MenuItem Header="{Binding [menu.file.new_project]}" Click="OnNewProjectClick" />
               <MenuItem Header="{Binding [menu.file.open_project]}" Click="OnOpenProjectClick" />
               <MenuItem Header="{Binding [menu.file.save_project]}" Click="OnSaveProjectClick" />
@@ -187,8 +189,8 @@
 
     <!-- 主工作区容器：底层双栏工作台 + 顶层可全屏展开的叙事地图浮层 -->
     <Grid>
-    <!-- 主工作区：仿 LetsGal Studio 宽敞可自由拖拽分栏布局（左剧本卡片流 | 分隔条 | 右实时舞台 + 毛玻璃标签抽屉） -->
-    <Grid x:Name="MainWorkspaceGrid" Margin="12,10,12,10">
+    <!-- 主工作区：仿 LetsGal Studio 宽敞可自由拖拽分栏布局（欢迎页打开时隐藏以避让 Win32 HwndHost） -->
+    <Grid x:Name="MainWorkspaceGrid" Margin="12,10,12,10" Visibility="{Binding EditorVisibility}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="1.08*" MinWidth="360" />
         <ColumnDefinition Width="8" />
@@ -898,6 +900,148 @@
             BorderThickness="1"
             CornerRadius="10"
             Padding="8" />
+
+    <!-- 启动欢迎页 / 项目启动台（让用户自主选择新建项目或打开历史项目，不再强制自动加载） -->
+    <Grid x:Name="WelcomeLauncherOverlay"
+          Visibility="{Binding WelcomeVisibility}"
+          Background="{StaticResource BgCanvasBrush}">
+      <Border MaxWidth="860"
+              MaxHeight="680"
+              VerticalAlignment="Center"
+              HorizontalAlignment="Center"
+              Margin="28"
+              Background="{StaticResource BgSurfaceBrush}"
+              BorderBrush="{StaticResource GlassBorderBrush}"
+              BorderThickness="1"
+              CornerRadius="14"
+              Padding="32,28">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,22">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+              <Border Background="{StaticResource AccentCoralSubtleBrush}"
+                      BorderBrush="#55F25C66"
+                      BorderThickness="1"
+                      CornerRadius="6"
+                      Padding="10,4"
+                      Margin="0,0,12,0">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="AVG " FontWeight="Bold" FontSize="15" Foreground="#FFFFFF" />
+                  <TextBlock Text="Studio" FontWeight="Bold" FontSize="15" Foreground="{StaticResource AccentCoralBrush}" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="{Binding [welcome.title]}"
+                         FontSize="22"
+                         FontWeight="SemiBold"
+                         Foreground="{StaticResource TextPrimaryBrush}"
+                         VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Text="{Binding [welcome.subtitle]}"
+                       FontSize="12.5"
+                       Foreground="{StaticResource TextMutedBrush}" />
+          </StackPanel>
+
+          <!-- 两大核心入口卡片：新建项目 / 打开本地项目 -->
+          <Grid DockPanel.Dock="Top" Margin="0,0,0,22">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="14" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0"
+                    Style="{StaticResource PrimaryCoralButtonStyle}"
+                    Click="OnNewProjectClick"
+                    Padding="20,16"
+                    HorizontalContentAlignment="Left">
+              <StackPanel>
+                <TextBlock Text="{Binding [welcome.new_project]}"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           Foreground="#FFFFFF"
+                           Margin="0,0,0,4" />
+                <TextBlock Text="{Binding [welcome.new_project_desc]}"
+                           FontSize="11.5"
+                           Foreground="#E8FFFFFF"
+                           TextWrapping="Wrap" />
+              </StackPanel>
+            </Button>
+
+            <Button Grid.Column="2"
+                    Style="{StaticResource PillButtonStyle}"
+                    Click="OnOpenProjectClick"
+                    Padding="20,16"
+                    HorizontalContentAlignment="Left">
+              <StackPanel>
+                <TextBlock Text="{Binding [welcome.open_project]}"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextPrimaryBrush}"
+                           Margin="0,0,0,4" />
+                <TextBlock Text="{Binding [welcome.open_project_desc]}"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           TextWrapping="Wrap" />
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <!-- 历史项目列表 -->
+          <TextBlock DockPanel.Dock="Top"
+                     Text="{Binding [welcome.recent_title]}"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     Foreground="{StaticResource TextSecondaryBrush}"
+                     Margin="2,0,0,10" />
+
+          <Grid>
+            <TextBlock Text="{Binding [welcome.recent_empty]}"
+                       Visibility="{Binding EmptyRecentVisibility}"
+                       Foreground="{StaticResource TextMutedBrush}"
+                       FontSize="12"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <ItemsControl ItemsSource="{Binding RecentProjects}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Button Style="{StaticResource PillButtonStyle}"
+                            Click="OnOpenRecentProjectClick"
+                            Tag="{Binding FilePath}"
+                            HorizontalContentAlignment="Stretch"
+                            Padding="14,10"
+                            Margin="0,0,0,8">
+                      <DockPanel>
+                        <Border DockPanel.Dock="Right"
+                                Background="#18FFFFFF"
+                                CornerRadius="6"
+                                Padding="8,3"
+                                VerticalAlignment="Center"
+                                Margin="12,0,0,0">
+                          <TextBlock Text="{Binding LastOpenedLabel}"
+                                     FontSize="10.5"
+                                     Foreground="{StaticResource TextSecondaryBrush}" />
+                        </Border>
+                        <StackPanel>
+                          <TextBlock Text="{Binding Name}"
+                                     FontSize="13.5"
+                                     FontWeight="SemiBold"
+                                     Foreground="{StaticResource TextPrimaryBrush}" />
+                          <TextBlock Text="{Binding FilePath}"
+                                     FontSize="11"
+                                     Foreground="{StaticResource TextMutedBrush}"
+                                     TextTrimming="CharacterEllipsis"
+                                     Margin="0,2,0,0" />
+                        </StackPanel>
+                      </DockPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </DockPanel>
+      </Border>
+    </Grid>
     </Grid>
   </DockPanel>
 </Window>
