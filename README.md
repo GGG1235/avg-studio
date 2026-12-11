@@ -22,7 +22,7 @@
 - **现代化原生桌面编辑器 + AI MCP 协作**
   - **Windows / macOS 双平台原生工作台完全对齐**：Windows 11 DWM Acrylic/Mica 与 macOS AppKit `NSVisualEffectView` 原生毛玻璃双外观工作台；内置启动欢迎页（新建空白项目 / 打开项目 / 历史与示例工程列表）、可缩放/平移/全屏的贝塞尔叙事地图、3×5 距离站位矩阵、按分类筛选的实时缩略图素材库、多语言剧本译文编辑器、游戏 UI 皮肤实时预览面板，以及外部修改热重载。
   - **零代码创作者闭环与多平台一键导出**：支持 `+ 新建片段`、可视化分支选项与跳转编辑、检查器独立「译文语种」下拉框（无需切换编辑器界面语言即可编辑四语或自定义语种译文）；支持一键导出 Windows 独立桌面版（`<游戏名>.exe + game.avgpak`）、零依赖自包含 HTML5 Web 试玩版（`index.html + assets/`，本地双击 `file://` 或静态托管即可直接游玩）与 macOS `.app` Bundle。
-  - **Windows 安装包（v0.4.0）**：可在 [GitHub Releases (`v0.4.0`)](https://github.com/GGG1235/avg-studio/releases/tag/v0.4.0) 下载独立免安装压缩包 `AVG-Studio-v0.4.0-win-x64.zip`（内置自包含 .NET 9 运行时、`avg_ffi.dll` 与 `avg-player-desktop.exe`，解压后双击 `AvgStudio.Win.exe` 即可运行）。
+  - **Windows 安装包（v0.4.0）**：可在 [GitHub Releases (`v0.4.0`)](https://github.com/GGG1235/avg-studio/releases/tag/v0.4.0) 下载轻量绿色发布包 `AVG-Studio-v0.4.0-win-x64.zip`（约 6.65 MB，内置 Release 版 `avg_ffi.dll` 与 `avg-player-desktop.exe`；运行编辑器需预先安装 [.NET 9 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/9.0)，导出的独立游戏 `<游戏名>.exe + game.avgpak` 为纯原生 Rust 程序，玩家运行无需安装 .NET）。
   - **macOS 安装包**：可在 [GitHub Releases (`v0.1.0-mac`)](https://github.com/GGG1235/avg-studio/releases/tag/v0.1.0-mac) 直接下载 `AVG-Studio-macOS-arm64.dmg`（9.1 MB 自包含 `AVG Studio.app`）。
   - 内置标准 stdio `avg-mcp-server`（JSON-RPC 2.0，9 项工具 + 2 项资源），支持 Claude Desktop / Cursor / Codex / Antigravity 直接读写剧本并一键复制配置。
 
@@ -61,9 +61,9 @@
 
 ## 下载与快速使用（Windows Release）
 
-前往本仓库右侧 **Releases** 页面下载最新 Windows 独立发布包（`AVG-Studio-v0.4.0-win-x64.zip`）：
+前往本仓库右侧 **Releases** 页面下载最新 Windows 轻量绿色发布包（`AVG-Studio-v0.4.0-win-x64.zip`，约 6.65 MB）：
 
-1. 解压压缩包到任意目录（内置自包含 .NET 9 运行时、`avg_ffi.dll` 与独立播放器 `avg-player-desktop.exe`，无需额外安装环境）。
+1. 解压压缩包到任意目录（内置 Release 版 `avg_ffi.dll` 与独立播放器 `avg-player-desktop.exe`；运行编辑器需预先安装 [.NET 9 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/9.0)，导出的独立游戏 `<游戏名>.exe` 为纯原生 Rust 程序，玩家运行无需安装 .NET）。
 2. 双击运行 **`AvgStudio.Win.exe`** 打开编辑器（可在欢迎页新建项目或打开仓库 `examples/` 下的示例工程）。
 3. 编辑完成后点击右上角 **「打包导出」**：
    - **Windows 独立桌面版**：生成 `<游戏名>.exe` + `game.avgpak`，压缩即可直接分发给玩家双击游玩。
